@@ -1,7 +1,15 @@
 import { constants, type Stats } from 'node:fs';
-import { access, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { type CommandExit, HOME_NOT_SET_CANCEL_MESSAGE, readHomeFolder } from './archive.js';
+import { access, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import {
+  type CommandExit,
+  HOME_NOT_SET_CANCEL_MESSAGE,
+  isPathInsideOrSame,
+  PRIVATE_DIRECTORY_MODE,
+  PRIVATE_FILE_MODE,
+  readFileSystemErrorCode,
+  readHomeFolder,
+} from './archive.js';
 import { DEFAULT_COLD_AFTER, DEFAULT_COLD_AFTER_MS } from './pack.js';
 import {
   type InteractiveCliRequest,
@@ -258,13 +266,21 @@ function readOptionalString(
 
 export async function writeSetupSettings(request: WriteSetupSettingsRequest): Promise<void> {
   const settingsPath = createSettingsPath(request.home);
+  // Write a private copy first, then rename it over the config, so a crash never leaves half a file.
+  const stagingPath = `${settingsPath}.${process.pid}.staging`;
 
   try {
-    await mkdir(dirname(settingsPath), { recursive: true });
-    await mkdir(request.config.vaultPath, { recursive: true });
-    await writeFile(settingsPath, `${JSON.stringify(request.config, null, 2)}\n`);
+    await mkdir(dirname(settingsPath), { recursive: true, mode: PRIVATE_DIRECTORY_MODE });
+    await mkdir(request.config.vaultPath, { recursive: true, mode: PRIVATE_DIRECTORY_MODE });
+    await writeFile(stagingPath, `${JSON.stringify(request.config, null, 2)}\n`, {
+      flag: 'wx',
+      mode: PRIVATE_FILE_MODE,
+    });
+    await rename(stagingPath, settingsPath);
   } catch (error) {
     throw new Error(String(error), { cause: error });
+  } finally {
+    await rm(stagingPath, { force: true });
   }
 }
 
@@ -272,7 +288,7 @@ async function readSettingsString(settingsPath: string): Promise<string | null> 
   try {
     return await readFile(settingsPath, 'utf8');
   } catch (error) {
-    const isSettingsMissing = readErrorCode(error) == MISSING_PATH_CODE;
+    const isSettingsMissing = readFileSystemErrorCode(error) == MISSING_PATH_CODE;
     if (isSettingsMissing) {
       return null;
     }
@@ -311,7 +327,9 @@ async function readStatOptional(path: string): Promise<Stats | null> {
   try {
     return await stat(path);
   } catch (error) {
-    if (readErrorCode(error) == MISSING_PATH_CODE) {
+    const isPathMissing = readFileSystemErrorCode(error) == MISSING_PATH_CODE;
+
+    if (isPathMissing) {
       return null;
     }
 
@@ -325,36 +343,6 @@ async function assertWritable(path: string): Promise<void> {
   } catch {
     throw new Error('Vault path is not writable.');
   }
-}
-
-function isPathInsideOrSame(path: string, parentPath: string): boolean {
-  const relativePath = relative(resolve(parentPath), resolve(path));
-
-  if (relativePath.length == 0) {
-    return true;
-  }
-
-  if (relativePath.startsWith('..')) {
-    return false;
-  }
-
-  return !isAbsolute(relativePath);
-}
-
-function readErrorCode(error: unknown): string | null {
-  if (typeof error != 'object') {
-    return null;
-  }
-
-  if (error == null) {
-    return null;
-  }
-
-  if (!('code' in error)) {
-    return null;
-  }
-
-  return String(error.code);
 }
 
 export interface InitFlags {

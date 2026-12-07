@@ -535,6 +535,8 @@ export function rewriteCommandFlagAliases(argv: ReadonlyArray<string>): Readonly
 }
 
 const execFileAsync = promisify(execFile);
+
+const VERSION_CHECK_TIMEOUT_MS = 10_000;
 const VERSION_ARGUMENT_LIST: ReadonlyArray<string> = ['--version'];
 
 interface CommandCheck {
@@ -573,7 +575,10 @@ async function checkCommand(
   versionArgumentList: ReadonlyArray<string>,
 ): Promise<CommandCheck> {
   try {
-    const printout = await execFileAsync(command, [...versionArgumentList]);
+    // A tool that hangs on --version must not hang the guide.
+    const printout = await execFileAsync(command, [...versionArgumentList], {
+      timeout: VERSION_CHECK_TIMEOUT_MS,
+    });
 
     return {
       available: true,

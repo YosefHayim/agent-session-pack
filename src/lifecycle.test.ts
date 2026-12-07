@@ -1,8 +1,10 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type * as NodeFs from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type CompressionAdapter,
@@ -15,12 +17,14 @@ import {
 } from './archive.js';
 import {
   createAccessLogPath,
+  createWrapperScript,
   createWrappersBinPath,
   decideClosePack,
   extractSessionIdsFromArgv,
   installLifecycleWrappers,
   isSessionAccessedSince,
   packColdSessionsOnClose,
+  quoteForBash,
   runLifecycleCommand,
   runPreflightCommand,
   saveSessionAccess,
@@ -201,6 +205,7 @@ describe('packColdSessionsOnClose', () => {
 
     const restored = await ensureSessionRestored({
       command: 'ensure-restored',
+      home,
       vaultPath,
       selector: 'cold',
       selectorMatch: 'exact',
@@ -396,10 +401,15 @@ async function writeArchivedCodexStub(home: string): Promise<{
   return { vaultPath, filePath, sessionJsonl };
 }
 
-function startCodexWatch(vaultPath: string, compression: CompressionAdapter): WatchRun {
+function startCodexWatch(
+  home: string,
+  vaultPath: string,
+  compression: CompressionAdapter,
+): WatchRun {
   const control = { stopped: false };
   const events: string[] = [];
   const watchPromise = watchSessionStubs({
+    home,
     vaultPath,
     provider: 'codex',
     compression,
@@ -439,19 +449,12 @@ describe('sessionWatch', () => {
   it('materializes a file stub when the provider opens it', async () => {
     const home = await mkdtemp(join(tmpdir(), 'asp-watch-file-'));
     const session = await writeArchivedCodexStub(home);
-    const watchRun = startCodexWatch(session.vaultPath, copyCompression);
+    const watchRun = startCodexWatch(home, session.vaultPath, copyCompression);
 
     await wait(120);
-    await writeFile(
-      session.filePath,
-      `${JSON.stringify({
-        agentSessionPack: 'agent-session-pack-archived-stub',
-        version: 1,
-        sessionId: 'cold',
-        provider: 'codex',
-        sourceKind: 'file',
-      })}\n`,
-    );
+    // The provider touching the stub fires an fs event; rewrite the same stub so it stays untouched.
+    const stubDocument = await readFile(session.filePath, 'utf8');
+    await writeFile(session.filePath, stubDocument);
     await wait(350);
     await watchRun.stop();
 
@@ -470,7 +473,7 @@ describe('sessionWatch', () => {
         await copyFile(archivePath, restoredPath);
       },
     };
-    const watchRun = startCodexWatch(session.vaultPath, countingCompression);
+    const watchRun = startCodexWatch(home, session.vaultPath, countingCompression);
 
     await wait(120);
     const stubListener = watchListeners.get(session.filePath);
@@ -593,7 +596,8 @@ describe('lifecycle command', () => {
 
     const { wrappersBin } = JSON.parse(stdoutWrites.join('')) as { wrappersBin: string };
     const codexWrapper = await readFile(join(wrappersBin, 'codex'), 'utf8');
-    expect(codexWrapper).toContain(`CLI_ENTRY="${runningCliPath}"`);
+    expect(codexWrapper).toContain(`CLI_ENTRY='${runningCliPath}'`);
+    expect(codexWrapper).toContain(`NODE_BIN='${process.execPath}'`);
     await rm(home, { recursive: true, force: true });
   });
 
@@ -681,5 +685,53 @@ describe('preflight command', () => {
     });
     await expect(readFile(originalPath, 'utf8')).resolves.toBe(sessionJsonl);
     await rm(home, { recursive: true, force: true });
+  });
+});
+
+const execFileAsync = promisify(execFile);
+
+describe('wrapper script quoting', () => {
+  const trickyWord = `it's "quoted" $(touch pwned) \`echo hi\` $HOME`;
+
+  it('quotes a word so bash reads it back unchanged', async () => {
+    const printed = await execFileAsync('bash', ['-c', `printf '%s' ${quoteForBash(trickyWord)}`]);
+
+    expect(printed.stdout).toBe(trickyWord);
+  });
+
+  it('keeps wrapper paths with quotes and shell syntax as plain words', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'agent-session-pack-wrapper-quote-'));
+    const wrapperPaths = {
+      provider: 'codex',
+      cliEntrypoint: join(workspace, `cli ${trickyWord}.js`),
+      binPath: join(workspace, "bin's folder"),
+      nodePath: join(workspace, 'node $(touch pwned)'),
+    };
+    const script = createWrapperScript(wrapperPaths);
+
+    function isVariableLine(line: string): boolean {
+      return (
+        line.startsWith('WRAPPER_DIR=') ||
+        line.startsWith('PROVIDER=') ||
+        line.startsWith('CLI_ENTRY=') ||
+        line.startsWith('NODE_BIN=')
+      );
+    }
+
+    const filteringWrapperVariableLines = script.split('\n').filter(isVariableLine);
+    const printed = await execFileAsync(
+      'bash',
+      [
+        '-c',
+        `${filteringWrapperVariableLines.join('\n')}\nprintf '%s\\n' "$WRAPPER_DIR" "$PROVIDER" "$CLI_ENTRY" "$NODE_BIN"`,
+      ],
+      { cwd: workspace },
+    );
+
+    expect(filteringWrapperVariableLines).toHaveLength(4);
+    expect(printed.stdout).toBe(
+      `${wrapperPaths.binPath}\n${wrapperPaths.provider}\n${wrapperPaths.cliEntrypoint}\n${wrapperPaths.nodePath}\n`,
+    );
+    await expect(readdir(workspace)).resolves.toEqual([]);
   });
 });

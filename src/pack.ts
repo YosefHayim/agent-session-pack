@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   archivePathForSession,
   type CommandExit,
@@ -12,13 +13,19 @@ import {
   describeOptionalPercent,
   describeStatus,
   describeTouched,
+  findArchivedStubCondition,
   HOME_NOT_SET_CANCEL_MESSAGE,
+  hasSymbolicLink,
+  holdOriginalSession,
   isPathPresent,
+  pickErrorMessage,
   readHomeFolder,
-  removeOriginalSession,
+  readSha256Path,
   removePath,
   requireHome,
+  returnHeldSession,
   sumSessionBytes,
+  withVaultLock,
   writeArchivedStub,
   writeSessionManifest,
   writeVerifiedArchive,
@@ -54,6 +61,9 @@ const BROADER_DURATION_DIVISOR = 2;
 export const DEFAULT_COLD_AFTER = '7d';
 
 export const DEFAULT_COLD_AFTER_MS = MILLISECONDS_PER_WEEK;
+
+// A session touched within the last hour may still be open in its agent, so --apply never packs it.
+const MINIMUM_APPLY_COLD_AFTER_MS = MILLISECONDS_PER_HOUR;
 
 interface PackPlanProvider {
   readonly id: ProviderId;
@@ -220,14 +230,40 @@ interface Duration {
   readonly unit: DurationUnit;
 }
 
-export function parseDurationMs(duration: string): number {
-  const parsed = parseDuration(duration);
+export function parseDurationMs(duration: string): number | null {
+  const parsedDuration = parseDuration(duration);
 
-  if (parsed == null) {
-    return DEFAULT_COLD_AFTER_MS;
+  if (parsedDuration == null) {
+    return null;
   }
 
-  return convertDurationToMilliseconds(parsed);
+  return convertDurationToMilliseconds(parsedDuration);
+}
+
+export type ColdAgeCheck =
+  | { readonly olderThanMs: number; readonly refusal: null }
+  | { readonly olderThanMs: null; readonly refusal: string };
+
+export function checkColdAge(olderThan: string, isApplyRequested: boolean): ColdAgeCheck {
+  const olderThanMs = parseDurationMs(olderThan);
+
+  if (olderThanMs == null) {
+    return {
+      olderThanMs: null,
+      refusal: `Invalid cold age "${olderThan}". Use a whole number followed by h, d or w, such as 12h, 7d or 2w.`,
+    };
+  }
+
+  const isBelowApplyMinimum = olderThanMs < MINIMUM_APPLY_COLD_AFTER_MS;
+
+  if (isApplyRequested && isBelowApplyMinimum) {
+    return {
+      olderThanMs: null,
+      refusal: `Refusing to pack sessions newer than 1h (cold age ${olderThan}). Use 1h or more with --apply.`,
+    };
+  }
+
+  return { olderThanMs, refusal: null };
 }
 
 function createThresholdPreview(request: {
@@ -337,6 +373,12 @@ const BACKUP_ONLY_LABEL = 'backup-only';
 
 type PackSessionStatus = 'backup-only' | 'dry-run' | 'missing' | 'no-candidates' | 'packed';
 
+interface SkippedPackSession {
+  readonly sessionId: string;
+  readonly originalPath: string;
+  readonly reason: string;
+}
+
 interface PackSessionSummary {
   readonly provider: ProviderId;
   readonly mode: ProviderMode;
@@ -350,6 +392,7 @@ interface PackSessionSummary {
   readonly touchedOriginals: boolean;
   readonly status: PackSessionStatus;
   readonly reason: string | undefined;
+  readonly skippedSessions: ReadonlyArray<SkippedPackSession>;
 }
 
 export interface PackSessionsReport {
@@ -412,20 +455,23 @@ export async function packProviderSessions(
       continue;
     }
 
-    const archived = await archiveCandidateSessions({
-      candidates,
-      compression: request.compression,
-      now: request.now,
-      vaultPath: request.vaultPath,
-    });
+    function archiveCandidatesWhileLocked(): Promise<ArchivedCandidates> {
+      return archiveCandidateSessions({
+        candidates,
+        compression: request.compression,
+        now: request.now,
+        vaultPath: request.vaultPath,
+      });
+    }
+
+    const archived = await withVaultLock(request.vaultPath, archiveCandidatesWhileLocked);
 
     packSessionSummaries.push(
       createPackedSummary({
         provider,
         foundSessions: sessions.length,
-        packedSessions: archived.packedSessions,
-        beforeBytes: archived.beforeBytes,
-        archiveBytes: archived.archiveBytes,
+        candidateSessions: candidates.length,
+        archived,
       }),
     );
   }
@@ -464,7 +510,21 @@ async function discoverExistingProviderSessions(request: {
       provider: request.provider.id,
       path: root,
     });
-    sessions.push(...discovered);
+
+    for (const session of discovered) {
+      const stubCondition = await findArchivedStubCondition(
+        session.originalPath,
+        readSessionOriginKind(session),
+      );
+      // A stub already points at an archive; packing it again would replace that archive with the stub.
+      const isArchivedStub = stubCondition != 'not-stub';
+
+      if (isArchivedStub) {
+        continue;
+      }
+
+      sessions.push(session);
+    }
   }
 
   if (existingRoots == 0) {
@@ -474,26 +534,94 @@ async function discoverExistingProviderSessions(request: {
   return sessions;
 }
 
+interface ArchivedCandidates {
+  readonly archiveBytes: number;
+  readonly beforeBytes: number;
+  readonly packedSessions: number;
+  readonly skippedSessions: ReadonlyArray<SkippedPackSession>;
+}
+
 async function archiveCandidateSessions(request: {
   readonly candidates: ReadonlyArray<DiscoveredSession>;
   readonly compression: CompressionAdapter;
   readonly now: Date;
   readonly vaultPath: string;
-}): Promise<{
-  readonly archiveBytes: number;
-  readonly beforeBytes: number;
-  readonly packedSessions: number;
-}> {
+}): Promise<ArchivedCandidates> {
   let archiveBytes = 0;
   let beforeBytes = 0;
   let packedSessions = 0;
+  const skippedSessions: SkippedPackSession[] = [];
 
   for (const session of request.candidates) {
-    const originKind = readSessionOriginKind(session);
-    const archivePath = archivePathForSession(request.vaultPath, session, originKind);
-    const restoredPath = createSessionVerificationPath(request.vaultPath, session, originKind);
-    const manifestPath = createSessionManifestPath(request.vaultPath, session);
-    const archived = await writeVerifiedArchive({
+    let sessionPacking: SessionPacking;
+
+    try {
+      sessionPacking = await packCandidateSession({
+        session,
+        compression: request.compression,
+        now: request.now,
+        vaultPath: request.vaultPath,
+      });
+    } catch (error) {
+      // One broken session must not stop the rest. The error names where its files are now.
+      sessionPacking = { status: 'skipped', reason: `could not pack: ${pickErrorMessage(error)}` };
+    }
+
+    if (sessionPacking.status == 'skipped') {
+      skippedSessions.push({
+        sessionId: session.id,
+        originalPath: session.originalPath,
+        reason: sessionPacking.reason,
+      });
+      continue;
+    }
+
+    archiveBytes += sessionPacking.archiveBytes;
+    beforeBytes += sessionPacking.sourceBytes;
+    packedSessions += 1;
+  }
+
+  return {
+    archiveBytes,
+    beforeBytes,
+    packedSessions,
+    skippedSessions,
+  };
+}
+
+type SessionPacking =
+  | { readonly status: 'packed'; readonly archiveBytes: number; readonly sourceBytes: number }
+  | { readonly status: 'skipped'; readonly reason: string };
+
+// Each step either finishes the pack or puts the session back the way it was, so a failure
+// never leaves an archive without a manifest or a session without its data.
+async function packCandidateSession(request: {
+  readonly session: DiscoveredSession;
+  readonly compression: CompressionAdapter;
+  readonly now: Date;
+  readonly vaultPath: string;
+}): Promise<SessionPacking> {
+  const session = request.session;
+  const originKind = readSessionOriginKind(session);
+  const archivePath = archivePathForSession(request.vaultPath, session, originKind);
+  const restoredPath = createSessionVerificationPath(request.vaultPath, session, originKind);
+  const manifestPath = createSessionManifestPath(request.vaultPath, session);
+  // A random name, so a copy kept here after a failed run is never replaced by a later run.
+  const holdingPath = `${session.originalPath}.asp-packing-${randomUUID()}`;
+  const skipReason = await findPackSkipReason({
+    originalPath: session.originalPath,
+    archivePath,
+    manifestPath,
+  });
+
+  if (skipReason != null) {
+    return { status: 'skipped', reason: skipReason };
+  }
+
+  let archived: Awaited<ReturnType<typeof writeVerifiedArchive>>;
+
+  try {
+    archived = await writeVerifiedArchive({
       sessionId: session.id,
       sessionPath: session.originalPath,
       archivePath,
@@ -502,7 +630,34 @@ async function archiveCandidateSessions(request: {
       compression: request.compression,
       sourceKind: originKind,
     });
+    await holdOriginalSession(session.originalPath, holdingPath);
+  } catch (error) {
+    // findPackSkipReason found no archive here, and the vault lock keeps other runs out, so any
+    // archive at this path was written by this run.
+    await removePath(archivePath);
+    await removePath(restoredPath);
+    throw error;
+  }
 
+  await removePath(restoredPath);
+
+  // The agent may have written to the session while it was being compressed.
+  const heldSha256 = await readSha256Path(holdingPath, originKind);
+  const hasChangedWhilePacking = heldSha256 != archived.sourceSha256;
+
+  if (hasChangedWhilePacking) {
+    // The archive holds an older copy, so it goes even when the session cannot be put back.
+    // Otherwise later runs would see the archive and call the session already archived.
+    try {
+      await returnHeldSession(holdingPath, session.originalPath, originKind);
+    } finally {
+      await removePath(archivePath);
+    }
+
+    return { status: 'skipped', reason: 'changed while packing' };
+  }
+
+  try {
     await writeSessionManifest(manifestPath, {
       sessionId: session.id,
       provider: session.provider,
@@ -516,7 +671,13 @@ async function archiveCandidateSessions(request: {
       archivedAt: request.now.toISOString(),
       sourceKind: originKind,
     });
-    await removeOriginalSession(session.originalPath);
+  } catch (error) {
+    await returnHeldSession(holdingPath, session.originalPath, originKind);
+    await removePath(archivePath);
+    throw error;
+  }
+
+  try {
     // Leave a tiny listable stub so GUIs can still see the session; watch materializes on open.
     await writeArchivedStub({
       originalPath: session.originalPath,
@@ -524,18 +685,44 @@ async function archiveCandidateSessions(request: {
       provider: session.provider,
       sourceKind: originKind,
     });
-    await removePath(restoredPath);
-
-    archiveBytes += archived.archiveBytes;
-    beforeBytes += archived.sourceBytes;
-    packedSessions += 1;
+  } catch (error) {
+    // Something new is at the session path, or the stub could not be written. Undo the pack.
+    // The session goes back first; if that fails, the manifest and archive stay as a second copy.
+    await returnHeldSession(holdingPath, session.originalPath, originKind);
+    await removePath(manifestPath);
+    await removePath(archivePath);
+    throw error;
   }
 
+  await removePath(holdingPath);
+
   return {
-    archiveBytes,
-    beforeBytes,
-    packedSessions,
+    status: 'packed',
+    archiveBytes: archived.archiveBytes,
+    sourceBytes: archived.sourceBytes,
   };
+}
+
+async function findPackSkipReason(sessionPaths: {
+  readonly originalPath: string;
+  readonly archivePath: string;
+  readonly manifestPath: string;
+}): Promise<string | null> {
+  const hasManifest = await isPathPresent(sessionPaths.manifestPath);
+  const hasArchive = await isPathPresent(sessionPaths.archivePath);
+
+  if (hasManifest || hasArchive) {
+    return 'already archived in the vault';
+  }
+
+  // Following a link could pack, and then delete, files outside the provider store.
+  const isLinked = await hasSymbolicLink(sessionPaths.originalPath);
+
+  if (isLinked) {
+    return 'contains a symbolic link';
+  }
+
+  return null;
 }
 
 function createMissingPackSummary(provider: ProviderAdapter): PackSessionSummary {
@@ -552,6 +739,7 @@ function createMissingPackSummary(provider: ProviderAdapter): PackSessionSummary
     touchedOriginals: false,
     status: 'missing',
     reason: 'provider store not found',
+    skippedSessions: [],
   };
 }
 
@@ -572,6 +760,7 @@ function createBackupOnlyPackSummary(
     touchedOriginals: false,
     status: BACKUP_ONLY_LABEL,
     reason: `${BACKUP_ONLY_LABEL} provider is not mutated`,
+    skippedSessions: [],
   };
 }
 
@@ -592,6 +781,7 @@ function createNoCandidatesPackSummary(
     touchedOriginals: false,
     status: 'no-candidates',
     reason: 'no sessions older than threshold',
+    skippedSessions: [],
   };
 }
 
@@ -613,29 +803,32 @@ function createDryRunPackSummary(
     touchedOriginals: false,
     status: 'dry-run',
     reason: '--apply required to write archives',
+    skippedSessions: [],
   };
 }
 
 function createPackedSummary(request: {
   readonly provider: ProviderAdapter;
   readonly foundSessions: number;
-  readonly packedSessions: number;
-  readonly beforeBytes: number;
-  readonly archiveBytes: number;
+  readonly candidateSessions: number;
+  readonly archived: ArchivedCandidates;
 }): PackSessionSummary {
+  const archived = request.archived;
+
   return {
     provider: request.provider.id,
     mode: request.provider.mode,
     foundSessions: request.foundSessions,
-    candidateSessions: request.packedSessions,
-    packedSessions: request.packedSessions,
-    beforeBytes: request.beforeBytes,
-    archiveBytes: request.archiveBytes,
-    savedBytes: request.beforeBytes - request.archiveBytes,
-    savedPercent: calculateSavedPercent(request.beforeBytes, request.archiveBytes),
-    touchedOriginals: request.packedSessions > 0,
+    candidateSessions: request.candidateSessions,
+    packedSessions: archived.packedSessions,
+    beforeBytes: archived.beforeBytes,
+    archiveBytes: archived.archiveBytes,
+    savedBytes: archived.beforeBytes - archived.archiveBytes,
+    savedPercent: calculateSavedPercent(archived.beforeBytes, archived.archiveBytes),
+    touchedOriginals: archived.packedSessions > 0,
     status: 'packed',
     reason: undefined,
+    skippedSessions: archived.skippedSessions,
   };
 }
 
@@ -711,12 +904,24 @@ export function createHumanPackReport(
   settings: PackPlanPrintoutSettings,
 ): string {
   const totals = sumPackTotals(report);
-  const isApplyReport = report.apply;
-  const modeLabel = isApplyReport ? 'apply' : DRY_RUN_LABEL;
-  const confirmationLine = isApplyReport
-    ? 'Confirmed. Originals are removed only after verified archives and manifests.'
-    : 'No files changed. Re-run with --apply to pack cold sessions.';
-  const statusLabel = isApplyReport ? 'applied' : DRY_RUN_LABEL;
+  let modeLabel = DRY_RUN_LABEL;
+  let confirmationLine = 'No files changed. Re-run with --apply to pack cold sessions.';
+  let statusLabel = DRY_RUN_LABEL;
+
+  if (report.apply) {
+    modeLabel = 'apply';
+    confirmationLine =
+      'Confirmed. Originals are removed only after verified archives and manifests.';
+    statusLabel = 'applied';
+  }
+
+  const skippedLines: string[] = [];
+
+  for (const packSessionSummary of report.rows) {
+    for (const skippedSession of packSessionSummary.skippedSessions) {
+      skippedLines.push(`Skipped ${skippedSession.originalPath}: ${skippedSession.reason}`);
+    }
+  }
 
   const totalProvider = TOTAL_LABEL.padEnd(PROVIDER_COLUMN_WIDTH);
   const totalSessions = String(totals.foundSessions).padEnd(REPORT_SESSIONS_COLUMN_WIDTH);
@@ -748,6 +953,7 @@ export function createHumanPackReport(
     '--------   --------  ----         ----------  ------  ------     -------    -----      -------  -----  ------',
     `${totalProvider} ${totalSessions} ${totalMode} ${totalCandidates}  ${totalPacked}  ${totalBefore} ${totalArchive} ${totalSaved} ${totalSavedPercent} ${totalTouched} ${statusLabel}`,
     '',
+    ...skippedLines,
     ...createThresholdPreviewBlock(report.thresholdPreviews),
   ].join(LINE_BREAK);
 }
@@ -964,11 +1170,26 @@ export async function runPackCommand(flags: PackFlags): Promise<CommandExit> {
     return { exitCode: USAGE_EXIT_CODE };
   }
 
-  const isMaxRequested = flags.max == true;
-  const olderThan = isMaxRequested ? '0h' : (flags.olderThan ?? DEFAULT_COLD_AFTER);
-  const olderThanMs = parseDurationMs(olderThan);
+  let olderThan = flags.olderThan ?? DEFAULT_COLD_AFTER;
+
+  if (flags.max == true) {
+    olderThan = '0h';
+  }
+
+  const coldAgeCheck = checkColdAge(olderThan, flags.apply == true);
+
+  if (coldAgeCheck.refusal != null) {
+    process.stderr.write(`${coldAgeCheck.refusal}\n`);
+    return { exitCode: USAGE_EXIT_CODE };
+  }
+
+  const olderThanMs = coldAgeCheck.olderThanMs;
   const { providers, isProviderUnknown } = selectProviders(flags.provider, flags.providers);
-  const providerExitCode = isProviderUnknown ? USAGE_EXIT_CODE : 0;
+  let providerExitCode = 0;
+
+  if (isProviderUnknown) {
+    providerExitCode = USAGE_EXIT_CODE;
+  }
 
   if (canUseArchiveWorkflow(flags)) {
     const report = await packProviderSessions({
@@ -1065,12 +1286,15 @@ export async function runPackFlow(
     return { exitCode: 0 };
   }
 
+  // The inventory, the preview and the apply step must all look at the same sessions.
+  const now = request.now ?? new Date();
+  const providers = request.providers ?? allProviders;
   const inventory = await loadInventoryWithSpinner({
     home,
-    now: request.now ?? new Date(),
-    olderThanMs: request.olderThanMs ?? DEFAULT_COLD_AFTER_MS,
+    now,
+    olderThanMs: DEFAULT_COLD_AFTER_MS,
     prompts: request.prompts,
-    providers: request.providers ?? allProviders,
+    providers,
     startMessage: 'Scanning provider stores...',
     stopMessage: 'Scanned provider stores.',
   });
@@ -1101,6 +1325,9 @@ export async function runPackFlow(
     provider: undefined,
     yes: false,
     confirmed: undefined,
+    home,
+    now,
+    providers,
   });
 
   const shouldApply = await request.prompts.confirm({
@@ -1127,6 +1354,9 @@ export async function runPackFlow(
     provider: undefined,
     yes: true,
     confirmed: true,
+    home,
+    now,
+    providers,
   });
   return applyExit;
 }

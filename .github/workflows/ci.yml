@@ -6,6 +6,9 @@ on:
       - main
     paths-ignore:
       - "**/*.md"
+  pull_request:
+    paths-ignore:
+      - "**/*.md"
   workflow_dispatch:
 
 permissions:
@@ -24,10 +27,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install zstd and sqlite3
         run: sudo apt-get update && sudo apt-get install -y zstd sqlite3
       - name: Setup workspace
         uses: ./.github/actions/setup
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
       - name: Test
         run: pnpm test
       - name: Build

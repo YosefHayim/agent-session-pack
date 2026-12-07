@@ -1,15 +1,26 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   copyCompression,
   createArchiveProvider,
   listSessionManifestPaths,
+  listVaultSessionManifests,
   readSessionManifest,
   type SessionManifest,
   writeColdSession,
+  writeSessionDirectory,
   writeSessionManifest,
 } from './archive.js';
 import { packProviderSessions, runPackCommand } from './pack.js';
@@ -17,6 +28,7 @@ import type { DiscoveredSession, ProviderAdapter } from './providers.js';
 import {
   ensureSessionRestored,
   findSessionSelector,
+  restoreManifest,
   runEnsureRestoredCommand,
   runOpenCommand,
   runRestoreCommand,
@@ -220,6 +232,7 @@ describe('ensureSessionRestored', () => {
 
     const disabled = await ensureSessionRestored({
       command: 'ensure-restored',
+      home,
       vaultPath,
       selector: 'ensure-session',
       selectorMatch: 'exact',
@@ -235,6 +248,7 @@ describe('ensureSessionRestored', () => {
 
     const restored = await ensureSessionRestored({
       command: 'ensure-restored',
+      home,
       vaultPath,
       selector: 'codex:ensure-session',
       selectorMatch: 'exact',
@@ -253,6 +267,7 @@ describe('ensureSessionRestored', () => {
 
     const alreadyPresent = await ensureSessionRestored({
       command: 'restore',
+      home,
       vaultPath,
       selector: 'ensure-session',
       selectorMatch: 'exact',
@@ -266,6 +281,7 @@ describe('ensureSessionRestored', () => {
     await writeFile(session.path, '{"type":"user","text":"changed live"}\n');
     const conflict = await ensureSessionRestored({
       command: 'restore',
+      home,
       vaultPath,
       selector: 'ensure-session',
       selectorMatch: 'exact',
@@ -326,6 +342,7 @@ describe('unpackProviderSessions', () => {
     ];
 
     const report = await unpackProviderSessions({
+      home,
       vaultPath,
       providers,
       apply: false,
@@ -422,6 +439,7 @@ describe('unpackProviderSessions', () => {
     expect(stubAfterPack.agentSessionPack).toBe('agent-session-pack-archived-stub');
 
     const unpackReport = await unpackProviderSessions({
+      home,
       vaultPath,
       providers,
       apply: true,
@@ -439,6 +457,7 @@ describe('unpackProviderSessions', () => {
     await expect(readFile(session.path, 'utf8')).resolves.toBe(sessionJsonl);
 
     const alreadyPresent = await unpackProviderSessions({
+      home,
       vaultPath,
       providers,
       apply: true,
@@ -925,5 +944,221 @@ describe('unpackCommand', () => {
     };
     expect(Array.isArray(printedDocument.rows)).toBe(true);
     expect(commandExit.exitCode).toBe(0);
+  });
+});
+
+function createConflictWorkspace(): Promise<string> {
+  return mkdtemp(join(tmpdir(), 'agent-session-pack-restore-conflict-'));
+}
+
+async function packOneCodexSession(
+  home: string,
+  session: DiscoveredSession,
+): Promise<SessionManifest> {
+  function listCodexSession(): Promise<DiscoveredSession[]> {
+    return Promise.resolve([session]);
+  }
+
+  const vaultPath = join(home, '.agent-session-pack-test');
+  await packProviderSessions({
+    home,
+    vaultPath,
+    providers: [
+      createArchiveProvider({
+        id: 'codex',
+        mode: 'archive',
+        rootRelative: join('.codex', 'sessions'),
+        discover: listCodexSession,
+      }),
+    ],
+    olderThan: '7d',
+    olderThanMs: 7 * 24 * 60 * 60 * 1000,
+    now: new Date('2026-07-06T12:00:00.000Z'),
+    apply: true,
+    compression: copyCompression,
+  });
+  const manifests = await listVaultSessionManifests(vaultPath);
+  const packedManifest = manifests[0];
+
+  if (packedManifest == null) {
+    throw new Error(`Expected ${session.originalPath} to be packed`);
+  }
+
+  return packedManifest;
+}
+
+describe('restoreManifest with an opened stub', () => {
+  it('keeps new data from an opened file stub beside the restored session', async () => {
+    const home = await createConflictWorkspace();
+    const sessionJsonl = '{"type":"user","text":"before pack"}\n';
+    const session = await writeColdSession({
+      home,
+      relativeDir: join('.codex', 'sessions', '2026', '06', '01'),
+      fileName: 'opened.jsonl',
+      sessionJsonl,
+      modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
+    });
+    await packOneCodexSession(home, {
+      id: 'opened',
+      provider: 'codex',
+      title: 'opened',
+      slug: 'opened',
+      originalPath: session.path,
+      modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
+      sizeBytes: Buffer.byteLength(sessionJsonl, 'utf8'),
+      sourceKind: 'file',
+    });
+    const lateLine = '{"type":"user","text":"written into the stub"}\n';
+    await appendFile(session.path, lateLine);
+
+    const report = await ensureSessionRestored({
+      command: 'restore',
+      home,
+      vaultPath: join(home, '.agent-session-pack-test'),
+      selector: 'opened',
+      selectorMatch: 'exact',
+      provider: 'codex',
+      compression: copyCompression,
+      restoreOnLaunchEnabled: true,
+      requireLifecycleEnabled: false,
+    });
+
+    expect(report.status).toBe('restored');
+    expect(report.conflictCopyPath).toContain(`${session.path}.asp-conflict-`);
+    expect(report.reason).toBe(
+      `new data written after packing was kept at ${report.conflictCopyPath}`,
+    );
+    await expect(readFile(session.path, 'utf8')).resolves.toBe(sessionJsonl);
+    await expect(readFile(report.conflictCopyPath ?? '', 'utf8')).resolves.toContain(lateLine);
+  });
+
+  it('keeps new files from an opened folder stub without the stub marker', async () => {
+    const home = await createConflictWorkspace();
+    const sessionsRoot = join(home, '.codex', 'sessions');
+    await mkdir(sessionsRoot, { recursive: true });
+    const sessionFolder = await writeSessionDirectory(sessionsRoot);
+    const manifest = await packOneCodexSession(home, {
+      id: 'opened-folder',
+      provider: 'codex',
+      title: 'opened folder',
+      slug: 'opened-folder',
+      originalPath: sessionFolder,
+      modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
+      sizeBytes: 64,
+      sourceKind: 'directory',
+    });
+    await writeFile(join(sessionFolder, 'late.jsonl'), '{"text":"late"}\n');
+
+    const manifestRestore = await restoreManifest({
+      compression: copyCompression,
+      home,
+      manifest,
+      vaultPath: join(home, '.agent-session-pack-test'),
+    });
+    const conflictCopyPath = manifestRestore.conflictCopyPath ?? '';
+
+    expect(manifestRestore.status).toBe('restored');
+    await expect(readFile(join(sessionFolder, 'updates.jsonl'), 'utf8')).resolves.toContain(
+      'hello',
+    );
+    await expect(readdir(sessionFolder)).resolves.not.toContain('late.jsonl');
+    await expect(readdir(conflictCopyPath)).resolves.toEqual(['late.jsonl']);
+  });
+
+  it('names the kept copy of new data when the restore itself fails', async () => {
+    const home = await createConflictWorkspace();
+    const sessionJsonl = '{"type":"user","text":"before pack"}\n';
+    const session = await writeColdSession({
+      home,
+      relativeDir: join('.codex', 'sessions', '2026', '06', '01'),
+      fileName: 'broken.jsonl',
+      sessionJsonl,
+      modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
+    });
+    const manifest = await packOneCodexSession(home, {
+      id: 'broken',
+      provider: 'codex',
+      title: 'broken',
+      slug: 'broken',
+      originalPath: session.path,
+      modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
+      sizeBytes: Buffer.byteLength(sessionJsonl, 'utf8'),
+      sourceKind: 'file',
+    });
+    const lateLine = '{"type":"user","text":"written into the stub"}\n';
+    await appendFile(session.path, lateLine);
+    await writeFile(manifest.archivePath, 'damaged archive');
+
+    await expect(
+      restoreManifest({
+        compression: copyCompression,
+        home,
+        manifest,
+        vaultPath: join(home, '.agent-session-pack-test'),
+      }),
+    ).rejects.toThrow(`New data written after packing was kept at ${session.path}.asp-conflict-`);
+
+    const sessionFolderNames = await readdir(dirname(session.path));
+
+    function isConflictCopyName(name: string): boolean {
+      return name.startsWith('broken.jsonl.asp-conflict-');
+    }
+
+    const filteringConflictCopyNames = sessionFolderNames.filter(isConflictCopyName);
+    expect(filteringConflictCopyNames).toHaveLength(1);
+  });
+});
+
+describe('restoreManifest path check', () => {
+  it('refuses a manifest whose original path is outside the provider session folders', async () => {
+    const home = await createConflictWorkspace();
+    const outsidePath = join(home, '.bashrc');
+    const manifest: SessionManifest = {
+      sessionId: 'escape',
+      provider: 'codex',
+      title: 'escape',
+      slug: 'escape',
+      originalPath: outsidePath,
+      archivePath: join(home, '.agent-session-pack-test', 'archives', 'codex', 'escape.jsonl.zst'),
+      sourceSha256: 'sha',
+      sourceBytes: 1,
+      archivedAt: '2026-07-01T00:00:00.000Z',
+    };
+
+    await expect(
+      restoreManifest({
+        compression: copyCompression,
+        home,
+        manifest,
+        vaultPath: join(home, '.agent-session-pack-test'),
+      }),
+    ).rejects.toThrow(`${outsidePath} is outside the`);
+    await expect(stat(outsidePath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('refuses a manifest whose original path is the session folder itself', async () => {
+    const home = await createConflictWorkspace();
+    const sessionsRoot = join(home, '.codex', 'sessions');
+    const manifest: SessionManifest = {
+      sessionId: 'root',
+      provider: 'codex',
+      title: 'root',
+      slug: 'root',
+      originalPath: sessionsRoot,
+      archivePath: join(home, '.agent-session-pack-test', 'archives', 'codex', 'root.tar.zst'),
+      sourceSha256: 'sha',
+      sourceBytes: 1,
+      archivedAt: '2026-07-01T00:00:00.000Z',
+      sourceKind: 'directory',
+    };
+
+    await expect(
+      restoreManifest({
+        compression: copyCompression,
+        home,
+        manifest,
+        vaultPath: join(home, '.agent-session-pack-test'),
+      }),
+    ).rejects.toThrow(`${sessionsRoot} is outside the`);
   });
 });

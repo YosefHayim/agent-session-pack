@@ -1,9 +1,27 @@
-import { mkdtemp, readFile, stat } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { copyCompression, createArchiveProvider, writeColdSession } from './archive.js';
+import type { CompressionAdapter } from './archive.js';
 import {
+  copyCompression,
+  createArchiveProvider,
+  listVaultSessionManifests,
+  writeColdSession,
+  writeSessionDirectory,
+} from './archive.js';
+import type { PackSessionsReport } from './pack.js';
+import {
+  checkColdAge,
   createHumanPackPlan,
   createPackPlan,
   packProviderSessions,
@@ -352,6 +370,10 @@ function createColdCodexSession(
   });
 }
 
+function pickManifestOriginalPath(manifest: { readonly originalPath: string }): string {
+  return manifest.originalPath;
+}
+
 describe('packCommand', () => {
   const originalHome = process.env.HOME;
   const writes: string[] = [];
@@ -396,9 +418,9 @@ describe('packCommand', () => {
     await expect(readFile(session.path, 'utf8')).resolves.toContain(
       'agent-session-pack-archived-stub',
     );
-    await expect(
-      readFile(join(vaultPath, 'manifests', 'codex', 'session-old.json'), 'utf8'),
-    ).resolves.toContain(session.path);
+    const manifests = await listVaultSessionManifests(vaultPath);
+
+    expect(manifests.map(pickManifestOriginalPath)).toEqual([session.path]);
     expect(writes.join('')).toContain('Pack all providers');
     expect(writes.join('')).toContain('Provider   Sessions');
     expect(writes.join('')).toContain('codex');
@@ -471,6 +493,30 @@ describe('packCommand', () => {
     expect(writes.join('')).toContain('Cancelled. Re-run with --apply and confirm with y');
   });
 
+  it('pack exits with code 2 for an invalid cold age without touching sessions', async () => {
+    const home = await createWorkspaceCommand();
+    const session = await createColdCodexSession(home);
+    process.env.HOME = home;
+
+    const commandExit = await runPackCommand({
+      allProviders: true,
+      apply: true,
+      compression: copyCompression,
+      confirmed: true,
+      dryRun: undefined,
+      home,
+      json: undefined,
+      olderThan: 'soon',
+      provider: undefined,
+      vaultPath: join(home, '.agent-session-pack-test'),
+      yes: true,
+    });
+
+    expect(commandExit.exitCode).toBe(2);
+    expect(writes.join('')).toContain('Invalid cold age "soon"');
+    await expect(readFile(session.path, 'utf8')).resolves.toBe(session.sessionJsonl);
+  });
+
   it('pack writes JSON archive report for dry-run all-providers', async () => {
     const home = await createWorkspaceCommand();
     await createColdCodexSession(home);
@@ -518,5 +564,187 @@ describe('packCommand', () => {
 
     expect(commandExit.exitCode).toBe(2);
     expect(writes.join('')).toContain('Unknown provider: unknown-agent');
+  });
+});
+
+function createDiscoveredCodexSession(
+  sessionId: string,
+  originalPath: string,
+  sourceKind: 'file' | 'directory',
+): DiscoveredSession {
+  return {
+    id: sessionId,
+    provider: 'codex',
+    title: `${sessionId} session`,
+    slug: `${sessionId}-session`,
+    originalPath,
+    modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
+    sizeBytes: 64,
+    sourceKind,
+  };
+}
+
+function createCodexProvider(sessions: ReadonlyArray<DiscoveredSession>): ProviderAdapter {
+  function listCodexSessions(): Promise<DiscoveredSession[]> {
+    return Promise.resolve([...sessions]);
+  }
+
+  return createArchiveProvider({
+    id: 'codex',
+    mode: 'archive',
+    rootRelative: join('.codex', 'sessions'),
+    discover: listCodexSessions,
+  });
+}
+
+function packCodexSessions(request: {
+  readonly home: string;
+  readonly sessions: ReadonlyArray<DiscoveredSession>;
+  readonly compression: CompressionAdapter;
+}): Promise<PackSessionsReport> {
+  return packProviderSessions({
+    home: request.home,
+    vaultPath: join(request.home, '.agent-session-pack-test'),
+    providers: [createCodexProvider(request.sessions)],
+    olderThan: '7d',
+    olderThanMs: 7 * 24 * 60 * 60 * 1000,
+    now,
+    apply: true,
+    compression: request.compression,
+  });
+}
+
+describe('checkColdAge', () => {
+  it('refuses a cold age that is not a whole number with h, d or w', () => {
+    const check = checkColdAge('7days', false);
+
+    expect(check.olderThanMs).toBeNull();
+    expect(check.refusal).toContain('Invalid cold age "7days"');
+  });
+
+  it('refuses apply below one hour but allows a 0h dry run', () => {
+    const applyCheck = checkColdAge('0h', true);
+    const dryRunCheck = checkColdAge('0h', false);
+
+    expect(applyCheck.refusal).toContain('Refusing to pack sessions newer than 1h');
+    expect(dryRunCheck).toEqual({ olderThanMs: 0, refusal: null });
+  });
+
+  it('allows apply at exactly one hour', () => {
+    expect(checkColdAge('1h', true)).toEqual({ olderThanMs: 60 * 60 * 1000, refusal: null });
+  });
+});
+
+describe('packProviderSessions safety', () => {
+  it('leaves an archived stub alone when packing again', async () => {
+    const home = await createWorkspace();
+    const session = await createColdCodexSession(home);
+    const discovered = createDiscoveredCodexSession('stub-again', session.path, 'file');
+
+    await packCodexSessions({ home, sessions: [discovered], compression: copyCompression });
+    const manifestsBefore = await listVaultSessionManifests(join(home, '.agent-session-pack-test'));
+    const archiveBefore = await readFile(manifestsBefore[0]?.archivePath ?? '', 'utf8');
+    const secondReport = await packCodexSessions({
+      home,
+      sessions: [discovered],
+      compression: copyCompression,
+    });
+
+    expect(secondReport.rows[0]).toMatchObject({ foundSessions: 0, packedSessions: 0 });
+    await expect(readFile(manifestsBefore[0]?.archivePath ?? '', 'utf8')).resolves.toBe(
+      archiveBefore,
+    );
+    expect(archiveBefore).toBe(session.sessionJsonl);
+  });
+
+  it('gives the same session id at two paths two separate archives', async () => {
+    const home = await createWorkspace();
+    const sessionsRoot = join('.codex', 'sessions');
+    const firstSession = await writeColdSession({
+      home,
+      relativeDir: join(sessionsRoot, 'first'),
+      fileName: 'shared.jsonl',
+      sessionJsonl: '{"text":"first"}\n',
+      modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
+    });
+    const secondSession = await writeColdSession({
+      home,
+      relativeDir: join(sessionsRoot, 'second'),
+      fileName: 'shared.jsonl',
+      sessionJsonl: '{"text":"second"}\n',
+      modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
+    });
+
+    const report = await packCodexSessions({
+      home,
+      sessions: [
+        createDiscoveredCodexSession('shared', firstSession.path, 'file'),
+        createDiscoveredCodexSession('shared', secondSession.path, 'file'),
+      ],
+      compression: copyCompression,
+    });
+    const manifests = await listVaultSessionManifests(join(home, '.agent-session-pack-test'));
+
+    expect(report.rows[0]).toMatchObject({ candidateSessions: 2, packedSessions: 2 });
+    expect(manifests).toHaveLength(2);
+    expect(manifests[0]?.archivePath).not.toBe(manifests[1]?.archivePath);
+  });
+
+  it('skips a session folder that holds a symbolic link and leaves it untouched', async () => {
+    const home = await createWorkspace();
+    const sessionsRoot = join(home, '.codex', 'sessions');
+    await mkdir(sessionsRoot, { recursive: true });
+    const sessionFolder = await writeSessionDirectory(sessionsRoot);
+    const outsideFile = join(home, 'outside.txt');
+    await writeFile(outsideFile, 'outside the store\n');
+    await symlink(outsideFile, join(sessionFolder, 'linked.txt'));
+
+    const report = await packCodexSessions({
+      home,
+      sessions: [createDiscoveredCodexSession('linked', sessionFolder, 'directory')],
+      compression: copyCompression,
+    });
+
+    expect(report.rows[0]).toMatchObject({
+      packedSessions: 0,
+      skippedSessions: [
+        { sessionId: 'linked', originalPath: sessionFolder, reason: 'contains a symbolic link' },
+      ],
+    });
+    await expect(readFile(join(sessionFolder, 'updates.jsonl'), 'utf8')).resolves.toContain(
+      'hello',
+    );
+    await expect(readFile(outsideFile, 'utf8')).resolves.toBe('outside the store\n');
+  });
+
+  it('skips a session that changes while it is being compressed and keeps the original', async () => {
+    const home = await createWorkspace();
+    const session = await createColdCodexSession(home);
+    const lateLine = '{"type":"user","text":"written during pack"}\n';
+    const changingCompression: CompressionAdapter = {
+      async compress(paths) {
+        await copyCompression.compress(paths);
+        await appendFile(paths.uncompressedPath, lateLine);
+      },
+      decompress: copyCompression.decompress,
+    };
+
+    const report = await packCodexSessions({
+      home,
+      sessions: [createDiscoveredCodexSession('changing', session.path, 'file')],
+      compression: changingCompression,
+    });
+
+    expect(report.rows[0]).toMatchObject({
+      packedSessions: 0,
+      skippedSessions: [{ sessionId: 'changing', reason: 'changed while packing' }],
+    });
+    await expect(readFile(session.path, 'utf8')).resolves.toBe(session.sessionJsonl + lateLine);
+    await expect(
+      listVaultSessionManifests(join(home, '.agent-session-pack-test')),
+    ).resolves.toEqual([]);
+    await expect(
+      readdir(join(home, '.agent-session-pack-test', 'archives', 'codex')),
+    ).resolves.toEqual([]);
   });
 });

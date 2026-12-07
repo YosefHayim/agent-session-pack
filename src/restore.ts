@@ -1,28 +1,34 @@
+import { resolve } from 'node:path';
 import {
   type CommandExit,
   type CompressionAdapter,
-  copyPath,
   createDefaultVaultPath,
   createZstdCompression,
   describeBytes,
   describeStatus,
   describeTouched,
   ensureParentDirectory,
-  isArchivedStubPath,
+  findArchivedStubCondition,
+  isPathInsideOrSame,
   isPathPresent,
   listVaultSessionManifests,
+  moveOpenedStubAside,
+  placeRestoredSession,
   readSha256File,
   readSha256Path,
   readStatPath,
   removePath,
+  removeUntouchedStub,
   requireHome,
   restoreDirectoryArchive,
   restorePathForManifest,
   type SessionManifest,
+  withVaultLock,
 } from './archive.js';
 import { saveSessionAccess } from './lifecycle.js';
 import { type InteractiveCliRequest, type PromptAdapter, runWithSpinner } from './prompts.js';
 import {
+  allProviders,
   type ProviderAdapter,
   type ProviderId,
   parseOptionalProvider,
@@ -33,113 +39,164 @@ import {
 import { isRestoreOnLaunchEnabled, readSetupSettings } from './setup.js';
 
 const RESTORED_EXIT = 'restored';
-const CONTINUE_RESTORE_EXIT = 'continue-restore';
 
 export type RestoreExit = 'already-present' | 'conflict' | 'restored';
 
 export interface RestoreManifestRequest {
   readonly compression: CompressionAdapter;
+  readonly home: string;
   readonly manifest: SessionManifest;
   readonly vaultPath: string;
 }
 
-export async function restoreManifest(request: RestoreManifestRequest): Promise<RestoreExit> {
-  const originKind = readManifestOriginKind(request.manifest);
+export interface ManifestRestore {
+  readonly status: RestoreExit;
+  // Where new data written into an opened stub was moved, so nothing is lost.
+  readonly conflictCopyPath: string | null;
+}
 
-  const liveExit = await findLiveExitWhenPresent(request.manifest, originKind);
+export async function restoreManifest(request: RestoreManifestRequest): Promise<ManifestRestore> {
+  assertOriginalPathInProviderRoots(request.manifest, request.home);
 
-  if (liveExit != null) {
-    return liveExit;
+  return withVaultLock(request.vaultPath, function restoreLockedManifest() {
+    return restoreManifestInPlace(request);
+  });
+}
+
+// A manifest is a file on disk that anyone with write access to the vault could edit, so its
+// original path must point into the provider's own session folders before anything is written.
+function assertOriginalPathInProviderRoots(manifest: SessionManifest, home: string): void {
+  function isManifestProvider(provider: ProviderAdapter): boolean {
+    return provider.id == manifest.provider;
   }
 
-  const restoredPath = restorePathForManifest(request.vaultPath, request.manifest, originKind);
+  const provider = allProviders.find(isManifestProvider);
+
+  if (provider == null) {
+    throw new Error(
+      `Refusing to restore session ${manifest.sessionId}: unknown provider ${manifest.provider}.`,
+    );
+  }
+
+  function isOriginalPathInsideRoot(rootPath: string): boolean {
+    const isSameAsRoot = resolve(rootPath) == resolve(manifest.originalPath);
+
+    return isPathInsideOrSame(manifest.originalPath, rootPath) && !isSameAsRoot;
+  }
+
+  const isInsideProviderRoot = provider.defaultRoots(home).some(isOriginalPathInsideRoot);
+
+  if (!isInsideProviderRoot) {
+    throw new Error(
+      `Refusing to restore session ${manifest.sessionId}: ${manifest.originalPath} is outside the ${provider.label} session folders.`,
+    );
+  }
+}
+
+async function restoreManifestInPlace(request: RestoreManifestRequest): Promise<ManifestRestore> {
+  const manifest = request.manifest;
+  const originKind = readManifestOriginKind(manifest);
+  let conflictCopyPath: string | null = null;
+
+  const isOriginalPresent = await isPathPresent(manifest.originalPath);
+
+  if (isOriginalPresent) {
+    const stubCondition = await findArchivedStubCondition(manifest.originalPath, originKind);
+
+    switch (stubCondition) {
+      case 'not-stub': {
+        const status = await compareLiveSession(manifest, originKind);
+        return { status, conflictCopyPath: null };
+      }
+      case 'opened':
+        conflictCopyPath = await moveOpenedStubAside(manifest.originalPath, originKind);
+        break;
+      case 'untouched':
+        await removeUntouchedStub(manifest.originalPath, originKind);
+        break;
+    }
+  }
+
+  const hasConflictCopy = conflictCopyPath != null;
+
+  if (!hasConflictCopy) {
+    await restoreArchivedSession(request, originKind);
+    return { status: RESTORED_EXIT, conflictCopyPath };
+  }
+
+  // The new data has already moved aside, so a failed restore must still say where it went.
+  try {
+    await restoreArchivedSession(request, originKind);
+  } catch (error) {
+    throw new Error(
+      `Could not restore ${manifest.originalPath}. New data written after packing was kept at ${conflictCopyPath}.`,
+      { cause: error },
+    );
+  }
+
+  return { status: RESTORED_EXIT, conflictCopyPath };
+}
+
+async function compareLiveSession(
+  manifest: SessionManifest,
+  originKind: SessionOriginKind,
+): Promise<RestoreExit> {
+  const existingSha256 = await readSha256Path(manifest.originalPath, originKind);
+
+  if (existingSha256 == manifest.sourceSha256) {
+    return 'already-present';
+  }
+
+  return 'conflict';
+}
+
+async function restoreArchivedSession(
+  request: RestoreManifestRequest,
+  originKind: SessionOriginKind,
+): Promise<void> {
+  const manifest = request.manifest;
+  const restoredPath = restorePathForManifest(request.vaultPath, manifest, originKind);
 
   if (originKind == 'directory') {
     await restoreDirectoryArchive({
-      sessionId: request.manifest.sessionId,
-      archivePath: request.manifest.archivePath,
+      sessionId: manifest.sessionId,
+      archivePath: manifest.archivePath,
       restoredPath,
-      originalPath: request.manifest.originalPath,
-      expectedSha256: request.manifest.sourceSha256,
+      originalPath: manifest.originalPath,
+      expectedSha256: manifest.sourceSha256,
       compression: request.compression,
     });
-    return RESTORED_EXIT;
+    return;
   }
 
   await ensureParentDirectory(restoredPath);
   await request.compression.decompress({
-    archivePath: request.manifest.archivePath,
+    archivePath: manifest.archivePath,
     restoredPath,
   });
 
   const restoredSha256 = await readSha256File(restoredPath);
 
-  if (restoredSha256 != request.manifest.sourceSha256) {
+  if (restoredSha256 != manifest.sourceSha256) {
+    await removePath(restoredPath);
     throw createVerificationError({
-      sessionId: request.manifest.sessionId,
-      sourceSha256: request.manifest.sourceSha256,
+      sessionId: manifest.sessionId,
+      sourceSha256: manifest.sourceSha256,
       restoredSha256,
     });
   }
 
-  await ensureParentDirectory(request.manifest.originalPath);
-  await copyPath(restoredPath, request.manifest.originalPath);
+  await placeRestoredSession(restoredPath, manifest.originalPath, 'file');
 
-  const originalSha256 = await readSha256File(request.manifest.originalPath);
+  const originalSha256 = await readSha256File(manifest.originalPath);
 
-  if (originalSha256 != request.manifest.sourceSha256) {
+  if (originalSha256 != manifest.sourceSha256) {
     throw createVerificationError({
-      sessionId: request.manifest.sessionId,
-      sourceSha256: request.manifest.sourceSha256,
+      sessionId: manifest.sessionId,
+      sourceSha256: manifest.sourceSha256,
       restoredSha256: originalSha256,
     });
   }
-
-  await removePath(restoredPath);
-
-  return RESTORED_EXIT;
-}
-
-async function findLiveExitWhenPresent(
-  manifest: SessionManifest,
-  originKind: SessionOriginKind,
-): Promise<RestoreExit | null> {
-  const isOriginalPresent = await isPathPresent(manifest.originalPath);
-
-  if (!isOriginalPresent) {
-    return null;
-  }
-
-  const liveExit = await findLiveOriginalExit({
-    originalPath: manifest.originalPath,
-    sourceKind: originKind,
-    sourceSha256: manifest.sourceSha256,
-  });
-
-  if (liveExit == CONTINUE_RESTORE_EXIT) {
-    return null;
-  }
-
-  return liveExit;
-}
-
-async function findLiveOriginalExit(request: {
-  readonly originalPath: string;
-  readonly sourceKind: SessionOriginKind;
-  readonly sourceSha256: string;
-}): Promise<RestoreExit | typeof CONTINUE_RESTORE_EXIT> {
-  if (await isArchivedStubPath(request.originalPath, request.sourceKind)) {
-    await removePath(request.originalPath);
-    return CONTINUE_RESTORE_EXIT;
-  }
-
-  const existingSha256 = await readSha256Path(request.originalPath, request.sourceKind);
-
-  if (existingSha256 == request.sourceSha256) {
-    return 'already-present';
-  }
-
-  return 'conflict';
 }
 
 function createVerificationError(mismatch: {
@@ -320,10 +377,12 @@ export interface EnsureRestoredReport {
   readonly archivePath: string | undefined;
   readonly reason: string | undefined;
   readonly candidates?: ReadonlyArray<SelectorCandidate>;
+  readonly conflictCopyPath?: string | null;
 }
 
 export interface EnsureSessionRestoredRequest {
   readonly command: 'ensure-restored' | 'restore';
+  readonly home: string;
   readonly vaultPath: string;
   readonly selector: string;
   readonly selectorMatch: SelectorMode;
@@ -419,34 +478,42 @@ export async function ensureSessionRestored(
     };
   }
 
-  const exit = await restoreManifest({
+  const manifestRestore = await restoreManifest({
     compression: request.compression,
+    home: request.home,
     manifest,
     vaultPath: request.vaultPath,
   });
 
   return {
     command: request.command,
-    status: exit,
+    status: manifestRestore.status,
     restoreOnLaunchEnabled: request.restoreOnLaunchEnabled,
     provider: manifest.provider,
     sessionId: manifest.sessionId,
     originalPath: manifest.originalPath,
     archivePath: manifest.archivePath,
-    reason: ensureRestoredReason(exit) ?? undefined,
+    reason: describeManifestRestore(manifestRestore),
+    conflictCopyPath: manifestRestore.conflictCopyPath,
   };
 }
 
-function ensureRestoredReason(status: RestoreExit): string | null {
-  if (status == 'conflict') {
+function describeManifestRestore(manifestRestore: ManifestRestore): string | undefined {
+  if (manifestRestore.status == 'conflict') {
     return 'live file differs from manifest hash; not overwritten';
   }
 
-  if (status == 'already-present') {
+  if (manifestRestore.status == 'already-present') {
     return 'native session already matches archive';
   }
 
-  return null;
+  const hasConflictCopy = manifestRestore.conflictCopyPath != null;
+
+  if (hasConflictCopy) {
+    return `new data written after packing was kept at ${manifestRestore.conflictCopyPath}`;
+  }
+
+  return undefined;
 }
 
 type UnpackSessionStatus = 'already-present' | 'conflict' | 'dry-run' | 'no-archives' | 'restored';
@@ -463,6 +530,7 @@ interface UnpackSessionSummary {
   readonly touchedOriginals: boolean;
   readonly status: UnpackSessionStatus;
   readonly reason: string | undefined;
+  readonly conflictCopyPaths: ReadonlyArray<string>;
 }
 
 export interface UnpackSessionsReport {
@@ -473,6 +541,7 @@ export interface UnpackSessionsReport {
 }
 
 export interface UnpackProviderSessionsRequest {
+  readonly home: string;
   readonly vaultPath: string;
   readonly providers: ReadonlyArray<ProviderAdapter>;
   readonly apply: boolean;
@@ -509,11 +578,11 @@ export async function unpackProviderSessions(
 
     const restored = await restoreProviderManifests({
       compression: request.compression,
+      home: request.home,
       manifests: providerManifests,
       vaultPath: request.vaultPath,
     });
 
-    const hasConflictSessions = restored.conflictSessions > 0;
     unpackSessionSummaries.push({
       provider: provider.id,
       archivedSessions: providerManifests.length,
@@ -525,7 +594,8 @@ export async function unpackProviderSessions(
       restoredBytes: restored.restoredBytes,
       touchedOriginals: restored.restoredSessions > 0,
       status: readUnpackStatus(restored),
-      reason: hasConflictSessions ? 'live file differs from manifest hash' : undefined,
+      reason: describeUnpackConflicts(restored.conflictSessions),
+      conflictCopyPaths: restored.conflictCopyPaths,
     });
   }
 
@@ -537,12 +607,24 @@ export async function unpackProviderSessions(
   };
 }
 
+function describeUnpackConflicts(conflictSessions: number): string | undefined {
+  const hasConflictSessions = conflictSessions > 0;
+
+  if (hasConflictSessions) {
+    return 'live file differs from manifest hash';
+  }
+
+  return undefined;
+}
+
 async function restoreProviderManifests(request: {
   readonly compression: CompressionAdapter;
+  readonly home: string;
   readonly manifests: ReadonlyArray<SessionManifest>;
   readonly vaultPath: string;
 }): Promise<{
   readonly alreadyPresentSessions: number;
+  readonly conflictCopyPaths: ReadonlyArray<string>;
   readonly conflictSessions: number;
   readonly restoredBytes: number;
   readonly restoredSessions: number;
@@ -551,22 +633,30 @@ async function restoreProviderManifests(request: {
   let conflictSessions = 0;
   let restoredBytes = 0;
   let restoredSessions = 0;
+  const conflictCopyPaths: string[] = [];
 
   for (const manifest of request.manifests) {
-    const exit = await restoreManifest({
+    const manifestRestore = await restoreManifest({
       compression: request.compression,
+      home: request.home,
       manifest,
       vaultPath: request.vaultPath,
     });
 
-    if (exit == 'already-present') {
+    if (manifestRestore.status == 'already-present') {
       alreadyPresentSessions += 1;
       continue;
     }
 
-    if (exit == 'conflict') {
+    if (manifestRestore.status == 'conflict') {
       conflictSessions += 1;
       continue;
+    }
+
+    const hasConflictCopy = manifestRestore.conflictCopyPath != null;
+
+    if (hasConflictCopy) {
+      conflictCopyPaths.push(manifestRestore.conflictCopyPath);
     }
 
     restoredBytes += manifest.sourceBytes;
@@ -575,6 +665,7 @@ async function restoreProviderManifests(request: {
 
   return {
     alreadyPresentSessions,
+    conflictCopyPaths,
     conflictSessions,
     restoredBytes,
     restoredSessions,
@@ -616,6 +707,7 @@ function createNoArchivesUnpackSummary(provider: ProviderId): UnpackSessionSumma
     touchedOriginals: false,
     status: 'no-archives',
     reason: 'no manifests found in vault',
+    conflictCopyPaths: [],
   };
 }
 
@@ -636,6 +728,7 @@ function createDryRunUnpackSummary(
     touchedOriginals: false,
     status: 'dry-run',
     reason: '--apply required to restore originals',
+    conflictCopyPaths: [],
   };
 }
 
@@ -680,18 +773,36 @@ const BYTES_COLUMN_WIDTH = 10;
 
 export function createHumanUnpackReport(report: UnpackSessionsReport): string {
   const totals = sumUnpackTotals(report);
-  const isApplyMode = report.apply;
 
-  const modeLabel = isApplyMode ? 'apply' : DRY_RUN_LABEL;
-  const appliedLabel = isApplyMode ? 'applied' : DRY_RUN_LABEL;
-  const applyNotice = isApplyMode
-    ? 'Confirmed. Existing changed live files are not overwritten.'
-    : 'No files changed. Re-run with --apply to restore archived sessions.';
+  let modeLabel = DRY_RUN_LABEL;
+  let appliedLabel = DRY_RUN_LABEL;
+  let applyNotice = 'No files changed. Re-run with --apply to restore archived sessions.';
+
+  if (report.apply) {
+    modeLabel = 'apply';
+    appliedLabel = 'applied';
+    applyNotice = 'Confirmed. Existing changed live files are not overwritten.';
+  }
+
   const totalLine = createUnpackReportLine({
     provider: 'total',
     summary: totals,
     status: appliedLabel,
   });
+
+  function listSummaryConflictCopyPaths(
+    unpackSessionSummary: UnpackSessionSummaryUnpackOutput,
+  ): ReadonlyArray<string> {
+    return unpackSessionSummary.conflictCopyPaths;
+  }
+
+  function describeConflictCopyPath(conflictCopyPath: string): string {
+    return `New data written after packing was kept at ${conflictCopyPath}`;
+  }
+
+  const conflictCopyLines = report.rows
+    .flatMap(listSummaryConflictCopyPaths)
+    .map(describeConflictCopyPath);
 
   return [
     'Unpack all providers',
@@ -704,6 +815,7 @@ export function createHumanUnpackReport(report: UnpackSessionsReport): string {
     ...report.rows.map(createUnpackReportSummary),
     '--------   --------  --------  -------  ---------  ------     -------    --------   -----  ------',
     totalLine,
+    ...conflictCopyLines,
   ].join('\n');
 }
 
@@ -826,6 +938,7 @@ export async function runRestoreCommand(flags: RestoreFlags): Promise<CommandExi
 
   const report = await ensureSessionRestored({
     command: COMMAND_NAME,
+    home,
     vaultPath,
     selector,
     selectorMatch: 'fuzzy',
@@ -933,6 +1046,7 @@ export async function runEnsureRestoredCommand(flags: EnsureRestoredFlags): Prom
 
   const report = await ensureSessionRestored({
     command: CommandNameEnsureRestoredCommand,
+    home,
     vaultPath,
     selector: sessionSelector,
     selectorMatch: 'exact',
@@ -1054,6 +1168,7 @@ export async function runOpenCommand(flags: OpenFlags): Promise<CommandExit> {
   // Lifecycle wrappers use preflight/ensure-restored for the enable gate.
   const report = await ensureSessionRestored({
     command: 'restore',
+    home,
     vaultPath,
     selector: sessionSelector,
     selectorMatch: 'fuzzy',
@@ -1172,6 +1287,7 @@ export async function runUnpackCommand(flags: UnpackFlags): Promise<CommandExit>
   const providerExitCode = isProviderUnknown ? UsageExitCodeUnpackCommand : 0;
 
   const report = await unpackProviderSessions({
+    home,
     vaultPath: flags.vaultPath ?? createDefaultVaultPath(home),
     providers,
     apply: flags.apply == true,

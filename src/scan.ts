@@ -1,4 +1,5 @@
-import { cp, mkdir, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import {
   type CommandExit,
@@ -790,6 +791,8 @@ function describeByteExact(byteExact: boolean | undefined): string {
   return byteExact ? YES_LABEL : NO_LABEL;
 }
 
+const EVIDENCE_WORK_ROOT_PREFIX = 'agent-session-pack-evidence-';
+
 export interface SavingsFlags {
   readonly provider?: string;
   readonly json?: boolean;
@@ -803,12 +806,21 @@ export async function runSavingsCommand(flags: SavingsFlags): Promise<CommandExi
   }
 
   const { providers, isProviderUnknown } = selectProviders(flags.provider);
-  const providerExitCode = isProviderUnknown ? 2 : 0;
-  const report = await runLocalEvidence({
-    home,
-    workRoot: createEvidenceWorkRoot(process.cwd(), String(process.pid)),
-    providers,
-  });
+  let providerExitCode = 0;
+
+  if (isProviderUnknown) {
+    providerExitCode = 2;
+  }
+
+  // Session copies stay in a private (0700) folder outside the working tree and are removed after the check.
+  const workRoot = await mkdtemp(join(tmpdir(), EVIDENCE_WORK_ROOT_PREFIX));
+  let report: LocalEvidenceReport;
+
+  try {
+    report = await runLocalEvidence({ home, workRoot, providers });
+  } finally {
+    await rm(workRoot, { force: true, recursive: true });
+  }
 
   if (flags.json == true) {
     process.stdout.write(createStructuredEvidenceReport(report));
@@ -817,8 +829,4 @@ export async function runSavingsCommand(flags: SavingsFlags): Promise<CommandExi
 
   process.stdout.write(`${createHumanEvidenceReport(report)}\n`);
   return { exitCode: providerExitCode };
-}
-
-export function createEvidenceWorkRoot(cwd: string, runId: string): string {
-  return join(cwd, '.vault-test', 'evidence-local', runId);
 }

@@ -75,6 +75,11 @@ describe('setup config vault paths', () => {
     await expect(readFile(join(vaultPath, 'config.json'), 'utf8')).resolves.toContain(
       '"providers": [',
     );
+    const vaultMode = (await stat(vaultPath)).mode & 0o777;
+    const settingsMode = (await stat(join(vaultPath, 'config.json'))).mode & 0o777;
+
+    expect(vaultMode).toBe(0o700);
+    expect(settingsMode).toBe(0o600);
   });
 
   it('throws when a required settings field is missing', async () => {

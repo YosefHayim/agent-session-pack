@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -568,9 +568,10 @@ describe('savings command', () => {
       readonly evidence: ReadonlyArray<unknown>;
     };
     expect(printedDocument.evidence).toEqual([]);
-    expect(printedDocument.workRoot).toContain(
-      join('.vault-test', 'evidence-local', String(process.pid)),
-    );
+    expect(
+      printedDocument.workRoot.startsWith(join(tmpdir(), 'agent-session-pack-evidence-')),
+    ).toBe(true);
+    await expect(stat(printedDocument.workRoot)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(commandExit.exitCode).toBe(0);
   });
 

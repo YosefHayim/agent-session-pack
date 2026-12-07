@@ -7,17 +7,16 @@ import {
   type CompressionAdapter,
   createDefaultVaultPath,
   createZstdCompression,
-  isArchivedStubPath,
-  isDirectoryStubOpened,
+  findArchivedStubCondition,
   listVaultSessionManifests,
   requireHome,
   type SessionManifest,
 } from './archive.js';
 import {
+  checkColdAge,
   createHumanPackReport,
   DEFAULT_COLD_AFTER,
   packProviderSessions,
-  parseDurationMs,
 } from './pack.js';
 import {
   allProviders,
@@ -252,6 +251,7 @@ async function writeProviderWrappers(binPath: string, cliEntrypoint: string): Pr
       provider,
       cliEntrypoint,
       binPath,
+      nodePath: process.execPath,
     });
     await writeFile(wrapperPath, script, { encoding: 'utf8' });
     await chmod(wrapperPath, 0o755);
@@ -288,18 +288,27 @@ async function listWrapperNames(binPath: string): Promise<string[]> {
   }
 }
 
-function createWrapperScript(request: {
+// Single quotes stop bash from expanding anything inside a path; a single quote itself is written as '\\''.
+export function quoteForBash(word: string): string {
+  const escapedWord = word.replaceAll("'", "'\\''");
+
+  return `'${escapedWord}'`;
+}
+
+export function createWrapperScript(request: {
   readonly provider: string;
   readonly cliEntrypoint: string;
   readonly binPath: string;
+  readonly nodePath: string;
 }): string {
   return `#!/usr/bin/env bash
 # agent-session-pack lifecycle wrapper for ${request.provider}
 # Preflight-restores packed sessions, then execs the real provider binary.
 set -euo pipefail
-WRAPPER_DIR="${request.binPath}"
-PROVIDER="${request.provider}"
-CLI_ENTRY="${request.cliEntrypoint}"
+WRAPPER_DIR=${quoteForBash(request.binPath)}
+PROVIDER=${quoteForBash(request.provider)}
+CLI_ENTRY=${quoteForBash(request.cliEntrypoint)}
+NODE_BIN=${quoteForBash(request.nodePath)}
 
 # Drop this wrapper dir from PATH so we find the real binary.
 FILTERED_PATH=""
@@ -322,14 +331,14 @@ if [ -z "$REAL_BIN" ]; then
   exit 127
 fi
 
-# Best-effort auto-restore of any session ids present in argv.
-if command -v node >/dev/null 2>&1; then
-  node "$CLI_ENTRY" preflight --provider "$PROVIDER" -- "$@" >/dev/null 2>&1 || true
+# Best-effort auto-restore of any session ids present in argv. Errors stay visible on stderr.
+if [ -x "$NODE_BIN" ]; then
+  "$NODE_BIN" "$CLI_ENTRY" preflight --provider "$PROVIDER" -- "$@" >/dev/null || echo "agent-session-pack wrapper: preflight restore failed; starting $PROVIDER anyway" >&2
 fi
 
 # Follow the provider process and materialize GUI-opened stubs (no session id in argv).
-if command -v node >/dev/null 2>&1; then
-  exec node "$CLI_ENTRY" watch --provider "$PROVIDER" -- "$REAL_BIN" "$@"
+if [ -x "$NODE_BIN" ]; then
+  exec "$NODE_BIN" "$CLI_ENTRY" watch --provider "$PROVIDER" -- "$REAL_BIN" "$@"
 fi
 
 exec "$REAL_BIN" "$@"
@@ -367,7 +376,15 @@ export async function packColdSessionsOnClose(
     return;
   }
 
-  const olderThanMs = parseDurationMs(settings.coldAfter);
+  const coldAgeCheck = checkColdAge(settings.coldAfter, true);
+
+  if (coldAgeCheck.refusal != null) {
+    process.stderr.write(`agent-session-pack: skipped packing on exit. ${coldAgeCheck.refusal}\n`);
+    return;
+  }
+
+  const olderThanMs = coldAgeCheck.olderThanMs;
+
   if (isClosePackOff(settings.packOnAgentExit, request.now, olderThanMs)) {
     return;
   }
@@ -448,6 +465,7 @@ export interface SessionWatchEvent {
 }
 
 export interface WatchSessionStubsRequest {
+  readonly home: string;
   readonly vaultPath: string;
   readonly provider: ProviderId | undefined;
   readonly compression?: CompressionAdapter;
@@ -508,24 +526,23 @@ export async function watchSessionStubs(request: WatchSessionStubsRequest): Prom
     forceFromFsEvent: boolean,
   ): Promise<void> {
     const originKind = manifest.sourceKind ?? 'file';
+    const stubCondition = await findArchivedStubCondition(manifest.originalPath, originKind);
 
-    const isPathArchivedStub = await isArchivedStubPath(manifest.originalPath, originKind);
-
-    if (!isPathArchivedStub) {
+    if (stubCondition == 'not-stub') {
       return;
     }
 
-    const isDirectoryStubCheckNeeded = !forceFromFsEvent && originKind == 'directory';
-    const isStubOpenedWhenChecked = isDirectoryStubCheckNeeded
-      ? await isDirectoryStubOpened(manifest.originalPath)
-      : false;
+    const isPolling = !forceFromFsEvent;
+    const isFileStub = originKind == 'file';
 
-    if (isDirectoryStubCheckNeeded && !isStubOpenedWhenChecked) {
-      return;
-    }
-
-    if (!forceFromFsEvent && originKind == 'file') {
+    if (isPolling && isFileStub) {
       // File stubs only materialize on fs events (reads/writes from the provider).
+      return;
+    }
+
+    const isStubUntouched = stubCondition == 'untouched';
+
+    if (isPolling && isStubUntouched) {
       return;
     }
 
@@ -538,6 +555,7 @@ export async function watchSessionStubs(request: WatchSessionStubsRequest): Prom
     try {
       const report = await ensureSessionRestored({
         command: 'ensure-restored',
+        home: request.home,
         vaultPath: request.vaultPath,
         selector: manifest.sessionId,
         selectorMatch: 'exact',
@@ -835,7 +853,14 @@ export async function runMaintainCommand(flags: MaintainFlags): Promise<CommandE
 
   const olderThan = setupSettings?.coldAfter ?? DEFAULT_COLD_AFTER;
   const coldAfter = olderThan.trim().toLowerCase();
-  const olderThanMs = parseDurationMs(coldAfter);
+  const coldAgeCheck = checkColdAge(coldAfter, isApplyRequested);
+
+  if (coldAgeCheck.refusal != null) {
+    process.stderr.write(`${coldAgeCheck.refusal} Fix coldAfter in the setup config.\n`);
+    return { exitCode: 2 };
+  }
+
+  const olderThanMs = coldAgeCheck.olderThanMs;
   const vaultPath = flags.vaultPath ?? setupSettings?.vaultPath ?? createDefaultVaultPath(home);
   const archiveProviders = allProviders.filter(isArchiveProviderMaintainCommand);
 
@@ -945,6 +970,7 @@ export async function runPreflightCommand(flags: PreflightFlags): Promise<Comman
   for (const sessionId of sessionIds) {
     const report = await ensureSessionRestored({
       command: 'ensure-restored',
+      home,
       vaultPath,
       selector: sessionId,
       selectorMatch: 'exact',
@@ -1131,6 +1157,7 @@ export async function runWatchCommand(flags: WatchFlags): Promise<CommandExit> {
   }
 
   await watchSessionStubs({
+    home,
     vaultPath,
     provider,
     compression,

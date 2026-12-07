@@ -729,6 +729,8 @@ async function readKimiSessionTitle(directory: string): Promise<string> {
 
 const execFileAsync = promisify(execFile);
 
+const SQLITE_TIMEOUT_MS = 60_000;
+
 const DEVIN_PROVIDER_ID = 'devin';
 const LIVE_SESSION_STATUS = 'live';
 
@@ -871,10 +873,13 @@ function readDevinNumber(field: unknown): number | null {
 
 async function readDevinSessions(dbPath: string): Promise<ReadonlyArray<DevinSessionSummary>> {
   try {
-    const printout = await execFileAsync('sqlite3', [
-      '-json',
-      dbPath,
-      `
+    // A locked or huge database must not hang the scan forever.
+    const printout = await execFileAsync(
+      'sqlite3',
+      [
+        '-json',
+        dbPath,
+        `
 SELECT
   s.id AS id,
   COALESCE(NULLIF(TRIM(s.title), ''), s.id) AS title,
@@ -891,7 +896,9 @@ FROM sessions s
 WHERE s.hidden = 0
 ORDER BY s.last_activity_at DESC
 `,
-    ]);
+      ],
+      { timeout: SQLITE_TIMEOUT_MS },
+    );
     const parsedPrintout = JSON.parse(printout.stdout) as unknown;
     return readDevinSessionSummaries(parsedPrintout);
   } catch {

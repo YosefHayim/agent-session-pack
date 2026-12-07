@@ -1,16 +1,28 @@
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import {
+  appendFile,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { promisify } from 'node:util';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ARCHIVED_STUB_KIND,
   type CompressionAdapter,
   copyCompression,
   createDefaultVaultPath,
   createZstdCompression,
-  isArchivedStubPath,
-  isDirectoryStubOpened,
+  findArchivedStubCondition,
   listSessionManifestPaths,
+  listVaultSessionManifests,
   measureOriginBytes,
   readSessionManifest,
   readSha256Directory,
@@ -18,12 +30,16 @@ import {
   readSha256Path,
   removeOriginalSession,
   restoreDirectoryArchive,
+  returnHeldSession,
   type SessionManifest,
+  withVaultLock,
   writeArchivedStub,
   writeSessionDirectory,
   writeSessionManifest,
   writeVerifiedArchive,
 } from './archive.js';
+
+const execFileAsync = promisify(execFile);
 
 function createWorkspace(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'agent-session-pack-archive-file-system-'));
@@ -100,7 +116,13 @@ describe('session stubs', () => {
     });
 
     await expect(readFile(originalPath, 'utf8')).resolves.toContain(ARCHIVED_STUB_KIND);
-    await expect(isArchivedStubPath(originalPath, 'file')).resolves.toBe(true);
+    await expect(findArchivedStubCondition(originalPath, 'file')).resolves.toBe('untouched');
+
+    await appendFile(originalPath, '{"type":"user","text":"new turn"}\n');
+    await expect(findArchivedStubCondition(originalPath, 'file')).resolves.toBe('opened');
+    await expect(findArchivedStubCondition(join(root, 'missing.jsonl'), 'file')).resolves.toBe(
+      'not-stub',
+    );
   });
 
   it('writes directory stubs and detects open activity', async () => {
@@ -114,12 +136,10 @@ describe('session stubs', () => {
       sourceKind: 'directory',
     });
 
-    await expect(isArchivedStubPath(originalPath, 'directory')).resolves.toBe(true);
-    await expect(isDirectoryStubOpened(originalPath)).resolves.toBe(false);
+    await expect(findArchivedStubCondition(originalPath, 'directory')).resolves.toBe('untouched');
 
-    await mkdir(originalPath, { recursive: true });
     await writeFile(join(originalPath, 'chat_history.jsonl'), 'x\n');
-    await expect(isDirectoryStubOpened(originalPath)).resolves.toBe(true);
+    await expect(findArchivedStubCondition(originalPath, 'directory')).resolves.toBe('opened');
   });
 });
 
@@ -376,6 +396,9 @@ describe('archiveWriter', () => {
         compression: copyCompression,
       }),
     ).rejects.toThrow('dir-restore-2');
+    await expect(stat(restoreWorkPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(`${restoreWorkPath}.tar`)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(originalPath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('throws writeVerifiedArchive when the source is missing', async () => {
@@ -622,5 +645,330 @@ describe('zstdCompression createZstdCompression', () => {
         restoredPath,
       }),
     ).rejects.toThrow(missingArchive);
+  });
+});
+
+function createWorkspaceLock(): Promise<string> {
+  return mkdtemp(join(tmpdir(), 'agent-session-pack-vault-lock-'));
+}
+
+function pickLockedWorkMessage(): Promise<string> {
+  return Promise.resolve('locked work ran');
+}
+
+describe('withVaultLock', () => {
+  it('refuses to run while another live run holds the lock', async () => {
+    const vaultPath = await createWorkspaceLock();
+    const lockPath = join(vaultPath, 'vault.lock');
+    await writeFile(lockPath, `${process.ppid}\n`);
+
+    await expect(withVaultLock(vaultPath, pickLockedWorkMessage)).rejects.toThrow(
+      `Another agent-session-pack run is changing the vault (pid ${process.ppid})`,
+    );
+    await expect(readFile(lockPath, 'utf8')).resolves.toBe(`${process.ppid}\n`);
+  });
+
+  it('takes over a lock left by a run that has ended', async () => {
+    const vaultPath = await createWorkspaceLock();
+    const lockPath = join(vaultPath, 'vault.lock');
+    await writeFile(lockPath, '999999999\n');
+
+    await expect(withVaultLock(vaultPath, pickLockedWorkMessage)).resolves.toBe('locked work ran');
+    await expect(stat(lockPath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('leaves only the finished lock file in the vault while a run holds it', async () => {
+    const vaultPath = await createWorkspaceLock();
+
+    function listVaultNames(): Promise<string[]> {
+      return readdir(vaultPath);
+    }
+
+    await expect(withVaultLock(vaultPath, listVaultNames)).resolves.toEqual(['vault.lock']);
+    await expect(readdir(vaultPath)).resolves.toEqual([]);
+  });
+
+  it('takes over a lock that holds no process id', async () => {
+    const vaultPath = await createWorkspaceLock();
+    await writeFile(join(vaultPath, 'vault.lock'), 'not a pid\n');
+
+    await expect(withVaultLock(vaultPath, pickLockedWorkMessage)).resolves.toBe('locked work ran');
+  });
+
+  it('lets a nested call from the same run reuse the lock and removes it at the end', async () => {
+    const vaultPath = await createWorkspaceLock();
+    const lockPath = join(vaultPath, 'vault.lock');
+
+    function runNestedLockedWork(): Promise<string> {
+      return withVaultLock(vaultPath, pickLockedWorkMessage);
+    }
+
+    await expect(withVaultLock(vaultPath, runNestedLockedWork)).resolves.toBe('locked work ran');
+    await expect(stat(lockPath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('lets only one of two runs take over the same ended lock', async () => {
+    const vaultPath = await createWorkspaceLock();
+    await writeFile(join(vaultPath, 'vault.lock'), '999999999\n');
+    let activeRuns = 0;
+    let mostActiveRuns = 0;
+
+    async function countActiveRun(): Promise<string> {
+      activeRuns += 1;
+      mostActiveRuns = Math.max(mostActiveRuns, activeRuns);
+      await new Promise(function waitForOtherRun(wake) {
+        setTimeout(wake, 20);
+      });
+      activeRuns -= 1;
+
+      return 'locked work ran';
+    }
+
+    const lockAttempts = await Promise.allSettled([
+      withVaultLock(vaultPath, countActiveRun),
+      withVaultLock(vaultPath, countActiveRun),
+    ]);
+
+    function isFulfilled(lockAttempt: PromiseSettledResult<string>): boolean {
+      return lockAttempt.status == 'fulfilled';
+    }
+
+    const filteringFinishedRuns = lockAttempts.filter(isFulfilled);
+
+    expect(mostActiveRuns).toBe(1);
+    expect(filteringFinishedRuns.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('keeps a lock that another run wrote while this run held it', async () => {
+    const vaultPath = await createWorkspaceLock();
+    const lockPath = join(vaultPath, 'vault.lock');
+    const otherRunLock = `${process.ppid} other-run\n`;
+
+    async function replaceLockWithOtherRun(): Promise<string> {
+      await rm(lockPath);
+      await writeFile(lockPath, otherRunLock);
+
+      return 'locked work ran';
+    }
+
+    await expect(withVaultLock(vaultPath, replaceLockWithOtherRun)).resolves.toBe(
+      'locked work ran',
+    );
+    await expect(readFile(lockPath, 'utf8')).resolves.toBe(otherRunLock);
+  });
+});
+
+describe('copyCompression', () => {
+  it('refuses to overwrite an archive that already exists', async () => {
+    const workspace = await createWorkspace();
+    const uncompressedPath = join(workspace, 'session.jsonl');
+    const archivePath = join(workspace, 'session.jsonl.zst');
+    await writeFile(uncompressedPath, 'new session\n');
+    await writeFile(archivePath, 'earlier archive\n');
+
+    await expect(copyCompression.compress({ uncompressedPath, archivePath })).rejects.toMatchObject(
+      { code: 'EEXIST' },
+    );
+    await expect(readFile(archivePath, 'utf8')).resolves.toBe('earlier archive\n');
+  });
+});
+
+describe('returnHeldSession', () => {
+  it('keeps both files when a new file appeared at the session path', async () => {
+    const workspace = await createWorkspace();
+    const originalPath = join(workspace, 'session.jsonl');
+    const holdingPath = join(workspace, 'session.jsonl.asp-packing-1');
+    await writeFile(holdingPath, 'held session\n');
+    await writeFile(originalPath, 'new session\n');
+
+    await expect(returnHeldSession(holdingPath, originalPath, 'file')).rejects.toThrow(
+      `Could not put the session back at ${originalPath}; it is kept at ${holdingPath}.`,
+    );
+    await expect(readFile(originalPath, 'utf8')).resolves.toBe('new session\n');
+    await expect(readFile(holdingPath, 'utf8')).resolves.toBe('held session\n');
+  });
+
+  it('keeps both folders when a new folder with files appeared at the session path', async () => {
+    const workspace = await createWorkspace();
+    const originalPath = join(workspace, 'session');
+    const holdingPath = join(workspace, 'session.asp-packing-1');
+    await mkdir(holdingPath);
+    await writeFile(join(holdingPath, 'held.jsonl'), 'held session\n');
+    await mkdir(originalPath);
+    await writeFile(join(originalPath, 'new.jsonl'), 'new session\n');
+
+    await expect(returnHeldSession(holdingPath, originalPath, 'directory')).rejects.toThrow(
+      'Could not put the session back',
+    );
+    await expect(readFile(join(originalPath, 'new.jsonl'), 'utf8')).resolves.toBe('new session\n');
+    await expect(readFile(join(holdingPath, 'held.jsonl'), 'utf8')).resolves.toBe('held session\n');
+  });
+});
+
+describe('listVaultSessionManifests', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('skips a manifest whose paths point outside the vault and warns once', async () => {
+    const vaultPath = await createWorkspaceLock();
+    const stderrWrites: string[] = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderrWrites.push(String(chunk));
+      return true;
+    });
+    const safeManifest: SessionManifest = {
+      sessionId: 'safe',
+      provider: 'codex',
+      title: 'safe',
+      slug: 'safe',
+      originalPath: join(vaultPath, 'home', '.codex', 'sessions', 'safe.jsonl'),
+      archivePath: join(vaultPath, 'archives', 'codex', 'safe.jsonl.zst'),
+      sourceSha256: 'sha',
+      sourceBytes: 1,
+      archivedAt: '2026-07-01T00:00:00.000Z',
+    };
+    const escapingArchiveManifestPath = join(
+      vaultPath,
+      'manifests',
+      'codex',
+      'escape-archive.json',
+    );
+    const climbingOriginalManifestPath = join(vaultPath, 'manifests', 'codex', 'climb.json');
+    await writeSessionManifest(join(vaultPath, 'manifests', 'codex', 'safe.json'), safeManifest);
+    await writeSessionManifest(escapingArchiveManifestPath, {
+      ...safeManifest,
+      sessionId: 'escape-archive',
+      archivePath: join(vaultPath, '..', 'elsewhere.jsonl.zst'),
+    });
+    await writeSessionManifest(climbingOriginalManifestPath, {
+      ...safeManifest,
+      sessionId: 'climb',
+      originalPath: `${vaultPath}/home/.codex/sessions/../../.bashrc`,
+    });
+
+    function pickManifestSessionId(manifest: SessionManifest): string {
+      return manifest.sessionId;
+    }
+
+    const firstListing = await listVaultSessionManifests(vaultPath);
+    await listVaultSessionManifests(vaultPath);
+    const warnings = stderrWrites.join('');
+
+    expect(firstListing.map(pickManifestSessionId)).toEqual(['safe']);
+    expect(warnings).toContain(
+      `Skipped session manifest ${escapingArchiveManifestPath}: Session manifest archivePath is outside the vault archives folder.`,
+    );
+    expect(warnings).toContain(
+      `Skipped session manifest ${climbingOriginalManifestPath}: Session manifest originalPath must not contain . or .. parts.`,
+    );
+    expect(warnings.split('Skipped session manifest')).toHaveLength(3);
+  });
+
+  it('removes terminal control characters from the warning', async () => {
+    const vaultPath = await createWorkspaceLock();
+    const stderrWrites: string[] = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderrWrites.push(String(chunk));
+      return true;
+    });
+    const coloringManifestPath = join(vaultPath, 'manifests', 'codex', 'paint\u001b[31m.json');
+    await writeSessionManifest(coloringManifestPath, {
+      sessionId: 'paint',
+      provider: 'codex',
+      title: 'paint',
+      slug: 'paint',
+      originalPath: join(vaultPath, 'home', '.codex', 'sessions', 'paint.jsonl'),
+      archivePath: join(vaultPath, '..', 'elsewhere.jsonl.zst'),
+      sourceSha256: 'sha',
+      sourceBytes: 1,
+      archivedAt: '2026-07-01T00:00:00.000Z',
+    });
+
+    await listVaultSessionManifests(vaultPath);
+    const warnings = stderrWrites.join('');
+
+    expect(warnings).toContain('paint[31m.json');
+    expect(warnings).not.toContain('\u001b');
+  });
+});
+
+async function createTarFromNames(request: {
+  readonly workspace: string;
+  readonly tarPath: string;
+  readonly names: ReadonlyArray<string>;
+}): Promise<void> {
+  // -P keeps absolute and .. names as written, the way a hand-made archive could.
+  await execFileAsync('tar', ['-c', '-P', '-f', request.tarPath, ...request.names], {
+    cwd: request.workspace,
+  });
+}
+
+describe('restoreDirectoryArchive tar names', () => {
+  it('refuses a tar archive with a .. name before extracting anything', async () => {
+    const workspace = await createWorkspaceWriter();
+    await mkdir(join(workspace, 'inner'));
+    await writeFile(join(workspace, 'escaped.txt'), 'outside\n');
+    const archivePath = join(workspace, 'climb.tar');
+    await execFileAsync('tar', ['-c', '-P', '-f', archivePath, '-C', 'inner', '../escaped.txt'], {
+      cwd: workspace,
+    });
+    await rm(join(workspace, 'escaped.txt'));
+
+    await expect(
+      restoreDirectoryArchive({
+        sessionId: 'climb',
+        archivePath,
+        restoredPath: join(workspace, 'inner', 'restore-work'),
+        originalPath: join(workspace, 'inner', 'restored'),
+        expectedSha256: 'sha',
+        compression: copyCompression,
+      }),
+    ).rejects.toThrow('has a .. path: ../escaped.txt');
+    await expect(stat(join(workspace, 'inner', 'escaped.txt'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+  });
+
+  it('refuses a tar archive with an absolute name', async () => {
+    const workspace = await createWorkspaceWriter();
+    const absoluteFile = join(workspace, 'absolute.txt');
+    await writeFile(absoluteFile, 'absolute\n');
+    const archivePath = join(workspace, 'absolute.tar');
+    await createTarFromNames({ workspace, tarPath: archivePath, names: [absoluteFile] });
+
+    await expect(
+      restoreDirectoryArchive({
+        sessionId: 'absolute',
+        archivePath,
+        restoredPath: join(workspace, 'restore-work'),
+        originalPath: join(workspace, 'restored'),
+        expectedSha256: 'sha',
+        compression: copyCompression,
+      }),
+    ).rejects.toThrow('has an absolute path');
+  });
+
+  it('refuses a tar archive with two top-level names', async () => {
+    const workspace = await createWorkspaceWriter();
+    await writeFile(join(workspace, 'first.txt'), 'first\n');
+    await writeFile(join(workspace, 'second.txt'), 'second\n');
+    const archivePath = join(workspace, 'two.tar');
+    await createTarFromNames({
+      workspace,
+      tarPath: archivePath,
+      names: ['first.txt', 'second.txt'],
+    });
+
+    await expect(
+      restoreDirectoryArchive({
+        sessionId: 'two',
+        archivePath,
+        restoredPath: join(workspace, 'restore-work'),
+        originalPath: join(workspace, 'restored'),
+        expectedSha256: 'sha',
+        compression: copyCompression,
+      }),
+    ).rejects.toThrow('expected one top-level entry');
   });
 });

@@ -481,12 +481,13 @@ interface ArchivedSessionRequest {
   readonly home: string;
   readonly sessionId: string;
   readonly title: string;
+  readonly vaultPath?: string;
 }
 
 async function writeArchivedSession(
   request: ArchivedSessionRequest,
 ): Promise<{ readonly originalPath: string; readonly sessionJsonl: string }> {
-  const vaultPath = join(request.home, '.agent-session-pack');
+  const vaultPath = request.vaultPath ?? join(request.home, '.agent-session-pack');
   const originalPath = join(request.home, '.codex', 'sessions', `${request.sessionId}.jsonl`);
   const archivePath = join(vaultPath, 'archives', 'codex', `${request.sessionId}.jsonl.zst`);
   const sessionJsonl = `{"type":"user","text":"${request.title}"}\n`;
@@ -604,6 +605,62 @@ describe('restore command', () => {
 
     expect(commandExit.exitCode).toBe(0);
     await expect(readFile(session.originalPath, 'utf8')).resolves.toBe(session.sessionJsonl);
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('refuses a manifest that says neither file nor folder', async function refusesUnknownKind() {
+    const home = await mkdtemp(join(tmpdir(), 'asp-restore-unknown-kind-'));
+    await writeArchivedSession({ home, sessionId: 'cold', title: 'unknown kind' });
+    const manifestPath = join(home, '.agent-session-pack', 'manifests', 'codex', 'cold.json');
+    const savedManifest = await readSessionManifest(manifestPath);
+    await writeFile(manifestPath, JSON.stringify({ ...savedManifest, sourceKind: 'shortcut' }));
+
+    await expect(readSessionManifest(manifestPath)).rejects.toMatchObject({
+      cause: { message: 'Session manifest field sourceKind must be file or directory.' },
+    });
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('restore, open and ensure-restored look in the vault folder saved at setup', async function usesSavedVault() {
+    const home = await mkdtemp(join(tmpdir(), 'asp-restore-saved-vault-'));
+    const savedVaultPath = join(home, 'external-drive', 'vault');
+    const session = await writeArchivedSession({
+      home,
+      sessionId: 'cold',
+      title: 'saved vault',
+      vaultPath: savedVaultPath,
+    });
+    await writeSetupSettings({
+      home,
+      config: {
+        version: 1,
+        providers: ['codex'],
+        vaultPath: savedVaultPath,
+        coldAfter: '7d',
+        createdAt: '2026-07-01T00:00:00.000Z',
+        updatedAt: '2026-07-01T00:00:00.000Z',
+        restoreOnLaunch: true,
+      },
+    });
+    const sessionFlags = {
+      home,
+      provider: 'codex',
+      session: 'cold',
+      json: true,
+      compression: copyCompression,
+    };
+
+    await runRestoreCommand({ ...sessionFlags, selector: 'codex:cold', to: undefined });
+    await expect(readFile(session.originalPath, 'utf8')).resolves.toBe(session.sessionJsonl);
+
+    await rm(session.originalPath);
+    await runOpenCommand(sessionFlags);
+    await expect(readFile(session.originalPath, 'utf8')).resolves.toBe(session.sessionJsonl);
+
+    await rm(session.originalPath);
+    await runEnsureRestoredCommand(sessionFlags);
+    await expect(readFile(session.originalPath, 'utf8')).resolves.toBe(session.sessionJsonl);
+
     await rm(home, { recursive: true, force: true });
   });
 

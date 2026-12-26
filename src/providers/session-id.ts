@@ -15,7 +15,10 @@ export function readSessionIdFromPath(path: string): string {
 }
 
 export function findFirstUuid(text: string): string | null {
-  for (const position of text.split('').keys()) {
+  const characters = text.split('');
+
+  // A UUID can start at any character, so each position is tried in turn.
+  for (const position of characters.keys()) {
     const candidate = text.slice(position, position + UUID_LENGTH);
 
     if (isUuid(candidate)) {
@@ -28,10 +31,11 @@ export function findFirstUuid(text: string): string | null {
 
 // Finds every UUID or long hex id that stands alone, not glued to letters, digits or "_".
 export function findSessionIdsInText(text: string): ReadonlyArray<string> {
+  const characters = text.split('');
   const sessionIds: string[] = [];
   let nextUnreadPosition = 0;
 
-  for (const position of text.split('').keys()) {
+  for (const position of characters.keys()) {
     const characterBefore = text.charAt(position - 1);
 
     if (position < nextUnreadPosition || isWordCharacter(characterBefore)) {

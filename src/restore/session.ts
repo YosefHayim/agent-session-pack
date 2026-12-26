@@ -1,3 +1,4 @@
+import { allProviders } from '../providers/all.js';
 import type { ProviderId } from '../providers/types.js';
 import type { CompressionAdapter } from '../vault/compression.js';
 import { listVaultSessionManifests, type SessionManifest } from '../vault/manifest.js';
@@ -44,7 +45,6 @@ interface EnsureSessionRestoredRequest {
   readonly compression: CompressionAdapter;
   readonly restoreOnLaunchEnabled: boolean;
   readonly requireLifecycleEnabled: boolean;
-  readonly backupOnlyProviders?: ReadonlyArray<ProviderId>;
 }
 
 export async function ensureSessionRestored(
@@ -110,9 +110,11 @@ export async function ensureSessionRestored(
     archivePath: manifest.archivePath,
   };
 
-  const backupOnlyProviders = request.backupOnlyProviders ?? ['cursor', 'devin'];
+  const provider = allProviders.find(function isSessionProvider(knownProvider) {
+    return knownProvider.id == manifest.provider;
+  });
 
-  if (backupOnlyProviders.includes(manifest.provider)) {
+  if (provider?.mode == 'backup-only') {
     return {
       command,
       status: 'backup-only',

@@ -5,27 +5,6 @@ import type { ProviderAdapter, ProviderId } from '../providers/types.js';
 import type { SetupSettings } from '../setup/settings.js';
 import type { CompressionAdapter } from '../vault/compression.js';
 
-interface ClosePackRequest {
-  readonly packOnAgentExit: boolean | undefined;
-  readonly modifiedAt: Date;
-  readonly now: Date;
-  readonly coldAfterMs: number;
-}
-
-export function decideClosePack(request: ClosePackRequest) {
-  if (request.packOnAgentExit != true) {
-    return { shouldPack: false };
-  }
-
-  const coldBeforeMs = request.now.getTime() - request.coldAfterMs;
-
-  if (request.modifiedAt.getTime() >= coldBeforeMs) {
-    return { shouldPack: false };
-  }
-
-  return { shouldPack: true };
-}
-
 interface PackColdSessionsOnCloseRequest {
   readonly home: string;
   readonly provider: ProviderId | null;

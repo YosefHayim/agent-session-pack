@@ -89,6 +89,7 @@ describe('archive and manifest names', () => {
       slug: 'late-fee',
       modifiedAt: new Date('2026-07-01T00:00:00.000Z'),
       sizeBytes: 1,
+      sourceKind: 'file',
     } as const;
 
     expect(archivePathForSession('/vault', session, 'file')).toBe(
@@ -869,6 +870,7 @@ describe('listVaultSessionManifests', () => {
       sourceSha256: 'sha',
       sourceBytes: 1,
       archivedAt: '2026-07-01T00:00:00.000Z',
+      sourceKind: 'file',
     };
     const escapingArchiveManifestPath = join(
       vaultPath,
@@ -925,6 +927,7 @@ describe('listVaultSessionManifests', () => {
       sourceSha256: 'sha',
       sourceBytes: 1,
       archivedAt: '2026-07-01T00:00:00.000Z',
+      sourceKind: 'file',
     });
 
     await listVaultSessionManifests(vaultPath);

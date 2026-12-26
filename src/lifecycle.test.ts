@@ -13,6 +13,7 @@ import {
 } from './lifecycle/access-log.js';
 import { packColdSessionsOnClose } from './lifecycle/close-pack.js';
 import { runLifecycleCommand } from './lifecycle/lifecycle-command.js';
+import { runMaintainCommand } from './lifecycle/maintain-command.js';
 import { runPreflightCommand } from './lifecycle/preflight-command.js';
 import { extractSessionIdsFromArgv } from './lifecycle/session-arguments.js';
 import { watchSessionStubs } from './lifecycle/stub-watch.js';
@@ -351,12 +352,14 @@ interface WatchRun {
   readonly stop: () => Promise<void>;
 }
 
-async function writeArchivedCodexStub(home: string): Promise<{
+async function writeArchivedCodexStub(
+  home: string,
+  vaultPath = join(home, '.agent-session-pack'),
+): Promise<{
   readonly vaultPath: string;
   readonly filePath: string;
   readonly sessionJsonl: string;
 }> {
-  const vaultPath = join(home, '.agent-session-pack');
   const filePath = join(home, '.codex', 'sessions', 'cold.jsonl');
   const archivePath = join(vaultPath, 'archives', 'codex', 'cold.jsonl.zst');
   const sessionJsonl = '{"type":"user","text":"watch restore"}\n';
@@ -744,6 +747,143 @@ describe('preflight command', () => {
       sessionIds: ['cold'],
     });
     await expect(readFile(originalPath, 'utf8')).resolves.toBe(sessionJsonl);
+    await rm(home, { recursive: true, force: true });
+  });
+});
+
+describe('vault folder of the lifecycle commands', () => {
+  const stdoutWrites: string[] = [];
+
+  beforeEach(() => {
+    stdoutWrites.length = 0;
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      stdoutWrites.push(String(chunk));
+      return true;
+    });
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('lifecycle status names the default folder before setup and the saved one after it', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'asp-vault-status-'));
+    const savedVaultPath = join(home, 'external-drive', 'vault');
+
+    await runLifecycleCommand({ action: 'status', json: true, home });
+    const statusBeforeSetup: unknown = JSON.parse(stdoutWrites.join(''));
+
+    stdoutWrites.length = 0;
+    await writeSetupSettings({ home, config: createSettings(savedVaultPath, false) });
+    await runLifecycleCommand({ action: 'status', json: true, home });
+    const statusAfterSetup: unknown = JSON.parse(stdoutWrites.join(''));
+
+    expect(statusBeforeSetup).toMatchObject({ vaultPath: join(home, '.agent-session-pack') });
+    expect(statusAfterSetup).toMatchObject({ vaultPath: savedVaultPath });
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('preflight restores from the saved folder, and logs only sessions that are ready to use', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'asp-vault-preflight-'));
+    const savedVaultPath = join(home, 'external-drive', 'vault');
+    const session = await writeArchivedCodexStub(home, savedVaultPath);
+    await writeSetupSettings({ home, config: createSettings(savedVaultPath, false) });
+    const preflightFlags = {
+      home,
+      provider: 'codex',
+      passthroughArgv: ['resume', 'cold'],
+      json: true,
+      compression: copyCompression,
+    };
+
+    await runPreflightCommand(preflightFlags);
+    await expect(readFile(session.filePath, 'utf8')).resolves.toBe(session.sessionJsonl);
+
+    await runPreflightCommand(preflightFlags);
+    await writeFile(session.filePath, '{"type":"user","text":"changed after the restore"}\n');
+    await runPreflightCommand(preflightFlags);
+
+    const accessLog = await readFile(createAccessLogPath(savedVaultPath), 'utf8');
+    expect(accessLog.trim().split('\n')).toHaveLength(2);
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('a vault folder given to preflight wins over the saved one', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'asp-vault-flag-'));
+    const givenVaultPath = join(home, 'given-vault');
+    const session = await writeArchivedCodexStub(home, givenVaultPath);
+    await writeSetupSettings({
+      home,
+      config: createSettings(join(home, 'saved-vault'), false),
+    });
+
+    await runPreflightCommand({
+      home,
+      vaultPath: givenVaultPath,
+      provider: 'codex',
+      passthroughArgv: ['resume', 'cold'],
+      json: true,
+      compression: copyCompression,
+    });
+
+    await expect(readFile(session.filePath, 'utf8')).resolves.toBe(session.sessionJsonl);
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('maintain packs into the saved folder', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'asp-vault-maintain-'));
+    const savedVaultPath = join(home, 'external-drive', 'vault');
+    await writeColdSession({
+      home,
+      relativeDir: join('.codex', 'sessions', '2026', '06', '01'),
+      fileName: 'cold.jsonl',
+      sessionJsonl: '{"type":"user","text":"maintain"}\n',
+      modifiedAt: coldModifiedAtPackColdSessionsOnClose,
+    });
+    await writeSetupSettings({ home, config: createSettings(savedVaultPath, false) });
+
+    await runMaintainCommand({
+      home,
+      apply: true,
+      confirmed: true,
+      dryRun: undefined,
+      json: true,
+      yes: true,
+      now: nowPackColdSessionsOnClose,
+      compression: copyCompression,
+    });
+
+    await expect(listVaultSessionManifests(savedVaultPath)).resolves.toHaveLength(1);
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('watch restores from the saved folder when the program opens a session', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'asp-vault-watch-'));
+    const savedVaultPath = join(home, 'external-drive', 'vault');
+    const session = await writeArchivedCodexStub(home, savedVaultPath);
+    await writeSetupSettings({ home, config: createSettings(savedVaultPath, false) });
+
+    // Writing the same stub again is how a program opening the session looks to watch.
+    const openSessionScript = `
+      const fs = require('node:fs');
+      const sessionPath = process.argv[1];
+      setTimeout(function openSession() {
+        fs.writeFileSync(sessionPath, fs.readFileSync(sessionPath));
+      }, 300);
+      setTimeout(process.exit, 1200);
+    `;
+
+    await runWatchCommand({
+      execArgv: [process.execPath, '-e', openSessionScript, session.filePath],
+      home,
+      json: true,
+      pollMs: '100',
+      provider: 'codex',
+      compression: copyCompression,
+    });
+
+    await expect(readFile(session.filePath, 'utf8')).resolves.toBe(session.sessionJsonl);
     await rm(home, { recursive: true, force: true });
   });
 });

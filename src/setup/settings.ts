@@ -51,6 +51,11 @@ export async function readSetupSettings(home: string): Promise<SetupSettings | n
 export async function findVaultPath(home: string): Promise<string> {
   const savedSettings = await readSetupSettings(home);
 
+  return pickVaultPath(home, savedSettings);
+}
+
+// For commands that have already read the settings. Before the first setup there are none.
+export function pickVaultPath(home: string, savedSettings: SetupSettings | null): string {
   if (savedSettings == null) {
     return createDefaultVaultPath(home);
   }

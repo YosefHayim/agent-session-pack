@@ -2,6 +2,7 @@ import { DEFAULT_COLD_AFTER } from '../pack/duration.js';
 import {
   DEFAULT_PROVIDER_IDS,
   isRestoreOnLaunchEnabled,
+  pickVaultPath,
   readSetupSettings,
   type SetupSettings,
   writeSetupSettings,
@@ -44,10 +45,9 @@ export async function runLifecycleCommand(flags: LifecycleFlags): Promise<Comman
   const isJsonRequested = flags.json == true;
 
   if (action == 'status') {
-    const vaultPath = existingSettings?.vaultPath ?? createDefaultVaultPath(home);
     const status = createLifecycleStatus({
       settings: existingSettings,
-      vaultPath,
+      vaultPath: pickVaultPath(home, existingSettings),
       action: undefined,
       maintainCommand: 'agent-session-pack maintain --dry-run --json',
     });

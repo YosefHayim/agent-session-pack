@@ -24,7 +24,7 @@ export interface SessionManifest {
   readonly sourceBytes: number;
   readonly archiveBytes?: number;
   readonly archivedAt: string;
-  readonly sourceKind?: SessionOriginKind;
+  readonly sourceKind: SessionOriginKind;
   // Set when the session was put back from this archive, so the live session continues it.
   readonly restoredAt?: string;
 }
@@ -147,8 +147,7 @@ export async function findVaultSessionStatus(
     return 'packed';
   }
 
-  const originKind = manifest.sourceKind ?? 'file';
-  const stubCondition = await findArchivedStubCondition(manifest.originalPath, originKind);
+  const stubCondition = await findArchivedStubCondition(manifest.originalPath, manifest.sourceKind);
 
   if (stubCondition == 'not-stub') {
     return 'restored';

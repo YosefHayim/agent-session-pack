@@ -372,6 +372,7 @@ describe('Devin provider discovery', () => {
       title: 'Investigate local Devin storage',
       slug: 'investigate-local-devin-storage',
       originalPath: dbPath,
+      sourceKind: 'file',
       status: 'live',
     });
     expect(sessions[0].createdAt?.toISOString()).toBe('2026-07-06T10:00:00.000Z');

@@ -270,6 +270,7 @@ function createProvider(root: string): ProviderAdapter {
           originalPath: join(root, 'session.jsonl'),
           modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
           sizeBytes: 10_000,
+          sourceKind: 'file',
         },
       ]),
   };

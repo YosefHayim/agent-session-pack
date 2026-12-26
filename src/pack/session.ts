@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { rm } from 'node:fs/promises';
 import type { DiscoveredSession, SessionOriginKind } from '../providers/types.js';
 import { hasSymbolicLink, isPathPresent, removePath } from '../shared/file-system.js';
 import {
@@ -22,7 +21,7 @@ import {
   createSessionVerificationPath,
 } from '../vault/paths.js';
 import { writeArchivedStub } from '../vault/stub.js';
-import { findPackAgainProblem } from './previous-pack.js';
+import { findPackAgainProblem, removeReplacedArchive } from './previous-pack.js';
 
 interface PackSessionRequest {
   readonly session: DiscoveredSession;
@@ -46,8 +45,9 @@ export type SessionPacking =
   | { readonly status: 'packed'; readonly archiveBytes: number; readonly sourceBytes: number }
   | { readonly status: 'skipped'; readonly reason: string };
 
-// Each step either finishes the pack or puts the session back the way it was, so a failure
-// never leaves an archive without a manifest or a session without its data.
+// Each step either finishes the pack or tries to put the session back the way it was. The session
+// is removed only when the manifest and its proven archive are in place, so a failure or a crash
+// can leave a spare copy behind, but never a session without its data.
 export async function packSession(request: PackSessionRequest): Promise<SessionPacking> {
   const { session, vaultPath } = request;
   const previousManifest = await readVaultSessionManifest(
@@ -85,7 +85,7 @@ export async function packSession(request: PackSessionRequest): Promise<SessionP
   await removePath(paths.holdingPath);
 
   if (previousManifest != null) {
-    await removeReplacedArchive(previousManifest.archivePath);
+    await removeReplacedArchive(previousManifest, session);
   }
 
   return {
@@ -223,14 +223,5 @@ async function writeStubForHeldSession(
 
     await removePath(paths.archivePath);
     throw error;
-  }
-}
-
-async function removeReplacedArchive(archivePath: string): Promise<void> {
-  try {
-    // Without the recursive option this can only remove a file, whatever the manifest says.
-    await rm(archivePath, { force: true });
-  } catch {
-    // The session is safely packed. An old archive that stays behind only takes disk space.
   }
 }

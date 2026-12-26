@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { DiscoveredSession, SessionOriginKind } from '../providers/types.js';
 import type { SessionManifest } from './manifest.js';
 
@@ -31,6 +31,12 @@ export function createReplacementArchivePath(
   const archiveName = createArchiveName(`${archiveKey}-${randomUUID()}`, originKind);
 
   return join(vaultPath, 'archives', session.provider, archiveName);
+}
+
+export function isArchiveOfSession(archivePath: string, session: DiscoveredSession): boolean {
+  const archiveKey = createSessionArchiveKey(session.id, session.originalPath);
+
+  return basename(archivePath).startsWith(archiveKey);
 }
 
 function createArchiveName(nameWithoutExtension: string, originKind: SessionOriginKind): string {

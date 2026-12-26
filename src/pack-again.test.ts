@@ -204,6 +204,57 @@ describe('packing again never loses the only copy of a session', () => {
     await expect(readFile(workspace.session.originalPath, 'utf8')).resolves.toBe(newMessage);
   });
 
+  it('keeps the old archive when a restored session lost its first messages', async () => {
+    const workspace = await createWorkspaceWithSession();
+
+    await packSession(workspace);
+    await restoreSession(workspace);
+    await writeFile(workspace.session.originalPath, newMessage);
+    const secondPack = await packSession(workspace);
+
+    expect(secondPack).toMatchObject({ packedSessions: 0 });
+    const manifest = await readOnlyManifest(workspace);
+    await expect(readFile(manifest.archivePath, 'utf8')).resolves.toBe(firstMessage);
+  });
+
+  it('never deletes an archive of another session that a damaged record names', async () => {
+    const workspace = await createWorkspaceWithSession();
+    const manifestsFolder = join(workspace.vaultPath, 'manifests', 'codex');
+    const otherArchivePath = join(workspace.vaultPath, 'archives', 'codex', 'other.jsonl.zst');
+
+    await packSession(workspace);
+    await restoreSession(workspace);
+    await writeFile(otherArchivePath, 'another session');
+    const manifest = await readOnlyManifest(workspace);
+    const [manifestName] = await readdir(manifestsFolder);
+    await writeFile(
+      join(manifestsFolder, manifestName ?? ''),
+      JSON.stringify({ ...manifest, archivePath: otherArchivePath }),
+    );
+    const secondPack = await packSession(workspace);
+
+    expect(secondPack).toMatchObject({ packedSessions: 1 });
+    await expect(readFile(otherArchivePath, 'utf8')).resolves.toBe('another session');
+  });
+
+  it('puts the session back and keeps the old archive when the new record cannot be saved', async () => {
+    const workspace = await createWorkspaceWithSession();
+    const manifestsFolder = join(workspace.vaultPath, 'manifests', 'codex');
+
+    await packSession(workspace);
+    await restoreSession(workspace);
+    const [manifestName] = await readdir(manifestsFolder);
+    // A leftover file with this name makes the next save fail.
+    await writeFile(join(manifestsFolder, `${manifestName}.${process.pid}.staging`), '');
+    const failedPack = await packSession(workspace);
+
+    expect(failedPack).toMatchObject({ packedSessions: 0 });
+    await expect(readFile(workspace.session.originalPath, 'utf8')).resolves.toBe(firstMessage);
+    const manifest = await readOnlyManifest(workspace);
+    await expect(readFile(manifest.archivePath, 'utf8')).resolves.toBe(firstMessage);
+    await expect(listArchives(workspace)).resolves.toHaveLength(1);
+  });
+
   it('keeps the session and the old archive when packing again fails', async () => {
     const workspace = await createWorkspaceWithSession();
     const brokenCompression: CompressionAdapter = {

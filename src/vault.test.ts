@@ -14,30 +14,26 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { copyCompression, writeSessionDirectory } from './testing/sessions.js';
 import {
-  ARCHIVED_STUB_KIND,
-  type CompressionAdapter,
-  copyCompression,
-  createDefaultVaultPath,
-  createZstdCompression,
-  findArchivedStubCondition,
+  removeOriginalSession,
+  returnHeldSession,
+  writeVerifiedArchive,
+} from './vault/archive-writer.js';
+import { type CompressionAdapter, createZstdCompression } from './vault/compression.js';
+import { restoreDirectoryArchive } from './vault/directory-archive.js';
+import { readSha256Directory, readSha256File, readSha256Path } from './vault/hash.js';
+import { withVaultLock } from './vault/lock.js';
+import {
   listSessionManifestPaths,
   listVaultSessionManifests,
-  measureOriginBytes,
   readSessionManifest,
-  readSha256Directory,
-  readSha256File,
-  readSha256Path,
-  removeOriginalSession,
-  restoreDirectoryArchive,
-  returnHeldSession,
   type SessionManifest,
-  withVaultLock,
-  writeArchivedStub,
-  writeSessionDirectory,
   writeSessionManifest,
-  writeVerifiedArchive,
-} from './archive.js';
+} from './vault/manifest.js';
+import { measureOriginBytes } from './vault/origin.js';
+import { createDefaultVaultPath } from './vault/paths.js';
+import { ARCHIVED_STUB_KIND, findArchivedStubCondition, writeArchivedStub } from './vault/stub.js';
 
 const execFileAsync = promisify(execFile);
 

@@ -1,9 +1,6 @@
-import {
-  type CompressionAdapter,
-  listVaultSessionManifests,
-  type SessionManifest,
-} from '../archive.js';
-import type { ProviderId } from '../providers.js';
+import type { ProviderId } from '../providers/types.js';
+import type { CompressionAdapter } from '../vault/compression.js';
+import { listVaultSessionManifests, type SessionManifest } from '../vault/manifest.js';
 import { type ManifestRestore, restoreManifest } from './manifest.js';
 import { findPackedSession, type SelectorMode } from './selector.js';
 
@@ -53,8 +50,8 @@ interface EnsureSessionRestoredRequest {
 export async function ensureSessionRestored(
   request: EnsureSessionRestoredRequest,
 ): Promise<EnsureRestoredReport> {
-  const noSessionReport = {
-    command: request.command,
+  const { command } = request;
+  const noSessionFields = {
     restoreOnLaunchEnabled: request.restoreOnLaunchEnabled,
     provider: request.provider,
     sessionId: undefined,
@@ -64,8 +61,9 @@ export async function ensureSessionRestored(
 
   if (request.requireLifecycleEnabled && request.restoreOnLaunchEnabled == false) {
     return {
-      ...noSessionReport,
+      command,
       status: 'lifecycle-disabled',
+      ...noSessionFields,
       reason:
         'restore-on-launch is disabled; enable with `agent-session-pack lifecycle enable` or use `unpack` / `restore` manually',
     };
@@ -80,8 +78,9 @@ export async function ensureSessionRestored(
 
   if (selection.status == 'ambiguous') {
     return {
-      ...noSessionReport,
+      command,
       status: 'ambiguous-selector',
+      ...noSessionFields,
       reason: describeAmbiguousSelector(selection.candidates),
       candidates: selection.candidates.map(function toCandidate(manifest) {
         return {
@@ -95,15 +94,15 @@ export async function ensureSessionRestored(
 
   if (selection.status == 'not-found') {
     return {
-      ...noSessionReport,
+      command,
       status: 'missing-archive',
+      ...noSessionFields,
       reason: 'no vault manifest matched the selector',
     };
   }
 
   const { manifest } = selection;
-  const sessionReport = {
-    command: request.command,
+  const sessionFields = {
     restoreOnLaunchEnabled: request.restoreOnLaunchEnabled,
     provider: manifest.provider,
     sessionId: manifest.sessionId,
@@ -115,8 +114,9 @@ export async function ensureSessionRestored(
 
   if (backupOnlyProviders.includes(manifest.provider)) {
     return {
-      ...sessionReport,
+      command,
       status: 'backup-only',
+      ...sessionFields,
       reason: 'backup-only provider stores are not mutated',
     };
   }
@@ -129,8 +129,9 @@ export async function ensureSessionRestored(
   });
 
   return {
-    ...sessionReport,
+    command,
     status: manifestRestore.status,
+    ...sessionFields,
     reason: describeManifestRestore(manifestRestore),
     conflictCopyPath: manifestRestore.conflictCopyPath,
   };

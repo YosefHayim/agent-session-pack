@@ -1,13 +1,9 @@
-import {
-  type CommandExit,
-  type CompressionAdapter,
-  createZstdCompression,
-  requireHome,
-} from '../archive.js';
-import { saveSessionAccess } from '../lifecycle.js';
-import { parseOptionalProvider } from '../providers.js';
-import { findVaultPath, isRestoreOnLaunchEnabled, readSetupSettings } from '../setup.js';
-import { EXIT_CODES } from '../shared/exit-codes.js';
+import { saveSessionAccess } from '../lifecycle/access-log.js';
+import { parseOptionalProvider } from '../providers/all.js';
+import { findVaultPath, isRestoreOnLaunchEnabled, readSetupSettings } from '../setup/settings.js';
+import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
+import { requireHome } from '../shared/home-folder.js';
+import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
 import type { SelectorMode } from './selector.js';
 import {
   type EnsureRestoredReport,

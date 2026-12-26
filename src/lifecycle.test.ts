@@ -7,33 +7,25 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  type CompressionAdapter,
-  copyCompression,
-  createArchiveProvider,
-  listVaultSessionManifests,
-  writeArchivedStub,
-  writeColdSession,
-  writeSessionManifest,
-} from './archive.js';
-import {
   createAccessLogPath,
-  createWrapperScript,
-  createWrappersBinPath,
-  decideClosePack,
-  extractSessionIdsFromArgv,
-  installLifecycleWrappers,
   isSessionAccessedSince,
-  packColdSessionsOnClose,
-  quoteForBash,
-  runLifecycleCommand,
-  runPreflightCommand,
-  runWatchCommand,
   saveSessionAccess,
-  watchSessionStubs,
-} from './lifecycle.js';
-import type { DiscoveredSession, ProviderAdapter } from './providers.js';
+} from './lifecycle/access-log.js';
+import { decideClosePack, packColdSessionsOnClose } from './lifecycle/close-pack.js';
+import { runLifecycleCommand } from './lifecycle/lifecycle-command.js';
+import { runPreflightCommand } from './lifecycle/preflight-command.js';
+import { extractSessionIdsFromArgv } from './lifecycle/session-arguments.js';
+import { watchSessionStubs } from './lifecycle/stub-watch.js';
+import { runWatchCommand } from './lifecycle/watch-command.js';
+import { createWrapperScript, quoteForBash } from './lifecycle/wrapper-script.js';
+import { createWrappersBinPath, installLifecycleWrappers } from './lifecycle/wrappers.js';
+import type { DiscoveredSession, ProviderAdapter } from './providers/types.js';
 import { ensureSessionRestored } from './restore/session.js';
-import { createSettingsPath, type SetupSettings, writeSetupSettings } from './setup.js';
+import { createSettingsPath, type SetupSettings, writeSetupSettings } from './setup/settings.js';
+import { copyCompression, createArchiveProvider, writeColdSession } from './testing/sessions.js';
+import type { CompressionAdapter } from './vault/compression.js';
+import { listVaultSessionManifests, writeSessionManifest } from './vault/manifest.js';
+import { writeArchivedStub } from './vault/stub.js';
 
 const now = new Date('2026-07-08T12:00:00.000Z');
 const oneDayMs = 24 * 60 * 60 * 1000;

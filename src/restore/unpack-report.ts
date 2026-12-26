@@ -1,4 +1,5 @@
-import { describeBytes, describeStatus, describeTouched } from '../archive.js';
+import { describeBytes } from '../shared/byte-text.js';
+import { describeStatus, describeTouched } from '../shared/report-text.js';
 import { sumUnpackCounts, type UnpackSessionsReport } from './unpack.js';
 
 export function createHumanUnpackReport(report: UnpackSessionsReport): string {

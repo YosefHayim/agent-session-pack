@@ -3,24 +3,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  canRunInteractiveCli,
-  createCommandUsage,
-  createHumanAgentGuide,
-  createMainMenuChoices,
-  createStructuredAgentGuide,
-  isCliEntrypoint,
-  readCliInvocation,
-  readPackageVersion,
-  rewriteCommandFlagAliases,
-  runDoctorCommand,
-  runGuideCommand,
-  runNamedCommand,
-} from './cli.js';
-import { runPackFlow } from './pack.js';
-import type { PromptAdapter, PromptOption } from './prompts.js';
-import type { ProviderAdapter } from './providers.js';
-import { runFirstSetup } from './setup.js';
+import { runNamedCommand } from './cli/commands.js';
+import { runDoctorCommand } from './cli/doctor.js';
+import { createHumanAgentGuide, createStructuredAgentGuide, runGuideCommand } from './cli/guide.js';
+import { createCommandUsage } from './cli/help.js';
+import { readCliInvocation, rewriteCommandFlagAliases } from './cli/invocation.js';
+import { canRunInteractiveCli, createMainMenuChoices } from './cli/main-menu.js';
+import { readPackageVersion } from './cli/package-version.js';
+import { isCliEntrypoint } from './cli.js';
+import { runPackFlow } from './pack/menu.js';
+import type { PromptAdapter, PromptOption } from './prompts/adapter.js';
+import type { ProviderAdapter } from './providers/types.js';
+import { runFirstSetup } from './setup/first-setup.js';
 
 describe('readCliInvocation', () => {
   it('fills the invocation from known flags', () => {

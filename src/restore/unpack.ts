@@ -1,10 +1,7 @@
-import {
-  type CompressionAdapter,
-  listVaultSessionManifests,
-  readStatPath,
-  type SessionManifest,
-} from '../archive.js';
-import type { ProviderAdapter, ProviderId } from '../providers.js';
+import type { ProviderAdapter, ProviderId } from '../providers/types.js';
+import { readStatPath } from '../shared/file-system.js';
+import type { CompressionAdapter } from '../vault/compression.js';
+import { listVaultSessionManifests, type SessionManifest } from '../vault/manifest.js';
 import { restoreManifest } from './manifest.js';
 
 interface UnpackCounts {
@@ -78,11 +75,15 @@ async function unpackOneProvider(
     archiveBytes: await sumArchiveBytes(manifests),
     restoredBytes: 0,
     touchedOriginals: false,
-    conflictCopyPaths: [],
   };
 
   if (manifests.length == 0) {
-    return { ...nothingRestored, status: 'no-archives', reason: 'no manifests found in vault' };
+    return {
+      ...nothingRestored,
+      status: 'no-archives',
+      reason: 'no manifests found in vault',
+      conflictCopyPaths: [],
+    };
   }
 
   if (request.apply == false) {
@@ -90,20 +91,27 @@ async function unpackOneProvider(
       ...nothingRestored,
       status: 'dry-run',
       reason: '--apply required to restore originals',
+      conflictCopyPaths: [],
     };
   }
 
-  const applied = { ...nothingRestored, ...(await restoreManifests(request, manifests)) };
+  const { counts, conflictCopyPaths } = await restoreManifests(request, manifests);
+  const applied = { ...nothingRestored, ...counts };
 
-  if (applied.conflictSessions > 0) {
-    return { ...applied, status: 'conflict', reason: 'live file differs from manifest hash' };
+  if (counts.conflictSessions > 0) {
+    return {
+      ...applied,
+      status: 'conflict',
+      reason: 'live file differs from manifest hash',
+      conflictCopyPaths,
+    };
   }
 
-  if (applied.restoredSessions > 0) {
-    return { ...applied, status: 'restored', reason: undefined };
+  if (counts.restoredSessions > 0) {
+    return { ...applied, status: 'restored', reason: undefined, conflictCopyPaths };
   }
 
-  return { ...applied, status: 'already-present', reason: undefined };
+  return { ...applied, status: 'already-present', reason: undefined, conflictCopyPaths };
 }
 
 async function restoreManifests(
@@ -136,14 +144,15 @@ async function restoreManifests(
     }
   }
 
-  return {
+  const counts = {
     restoredSessions: restoredManifests.length,
     alreadyPresentSessions,
     conflictSessions,
     restoredBytes: sumSourceBytes(restoredManifests),
     touchedOriginals: restoredManifests.length > 0,
-    conflictCopyPaths,
   };
+
+  return { counts, conflictCopyPaths };
 }
 
 function sumSourceBytes(manifests: ReadonlyArray<SessionManifest>): number {

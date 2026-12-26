@@ -11,23 +11,20 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CompressionAdapter } from './archive.js';
+import { runPackCommand } from './pack/command.js';
+import { checkColdAge } from './pack/duration.js';
+import { createPackPlan } from './pack/plan.js';
+import { createHumanPackPlan } from './pack/plan-report.js';
+import { type PackSessionsReport, packProviderSessions } from './pack/sessions.js';
+import type { DiscoveredSession, ProviderAdapter } from './providers/types.js';
 import {
   copyCompression,
   createArchiveProvider,
-  listVaultSessionManifests,
   writeColdSession,
   writeSessionDirectory,
-} from './archive.js';
-import type { PackSessionsReport } from './pack.js';
-import {
-  checkColdAge,
-  createHumanPackPlan,
-  createPackPlan,
-  packProviderSessions,
-  runPackCommand,
-} from './pack.js';
-import type { DiscoveredSession, ProviderAdapter } from './providers.js';
+} from './testing/sessions.js';
+import type { CompressionAdapter } from './vault/compression.js';
+import { listVaultSessionManifests } from './vault/manifest.js';
 
 const now = new Date('2026-07-06T12:00:00.000Z');
 

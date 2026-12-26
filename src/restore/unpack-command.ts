@@ -1,16 +1,16 @@
 import {
-  type CommandExit,
-  type CompressionAdapter,
-  createDefaultVaultPath,
-  createZstdCompression,
-  findVaultSessionStatus,
-  listVaultSessionManifests,
-  requireHome,
-} from '../archive.js';
-import { type InteractiveCliRequest, type PromptAdapter, runWithSpinner } from '../prompts.js';
-import { type ProviderAdapter, selectProviders } from '../providers.js';
-import { createSettingsPath, findVaultPath } from '../setup.js';
-import { EXIT_CODES } from '../shared/exit-codes.js';
+  type InteractiveCliRequest,
+  type PromptAdapter,
+  runWithSpinner,
+} from '../prompts/adapter.js';
+import { selectProviders } from '../providers/all.js';
+import type { ProviderAdapter } from '../providers/types.js';
+import { createSettingsPath, findVaultPath } from '../setup/settings.js';
+import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
+import { requireHome } from '../shared/home-folder.js';
+import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
+import { findVaultSessionStatus, listVaultSessionManifests } from '../vault/manifest.js';
+import { createDefaultVaultPath } from '../vault/paths.js';
 import { unpackProviderSessions } from './unpack.js';
 import { createHumanUnpackReport } from './unpack-report.js';
 

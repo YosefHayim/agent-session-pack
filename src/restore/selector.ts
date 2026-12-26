@@ -1,6 +1,6 @@
-import type { SessionManifest } from '../archive.js';
-import { type ProviderId, readProviderId } from '../providers.js';
+import { type ProviderId, readProviderId } from '../providers/types.js';
 import { splitIntoWords } from '../shared/words.js';
+import type { SessionManifest } from '../vault/manifest.js';
 
 export type SelectorMode = 'exact' | 'fuzzy';
 

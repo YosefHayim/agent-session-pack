@@ -5,19 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import {
-  claudeCodeProvider,
-  codexProvider,
-  collectJsonlSessions,
-  devinProvider,
-  grokProvider,
-  kimiProvider,
-  measureDirectorySession,
-  readProviderId,
-  readSessionIdFromPath,
-  readSessionTitle,
-  slugifyTitle,
-} from './providers.js';
+import { claudeCodeProvider } from './providers/claude.js';
+import { codexProvider } from './providers/codex.js';
+import { devinProvider } from './providers/devin.js';
+import { measureDirectorySession } from './providers/folder-sessions.js';
+import { grokProvider } from './providers/grok.js';
+import { collectJsonlSessions } from './providers/jsonl-sessions.js';
+import { kimiProvider } from './providers/kimi.js';
+import { readSessionIdFromPath } from './providers/session-id.js';
+import { readSessionTitle, slugifyTitle } from './providers/session-title.js';
+import { readProviderId } from './providers/types.js';
 
 describe('readProviderId', () => {
   it('returns null for an unknown provider word', () => {

@@ -1,22 +1,24 @@
 import { resolve } from 'node:path';
+import { allProviders } from '../providers/all.js';
+import type { SessionOriginKind } from '../providers/types.js';
 import {
-  type CompressionAdapter,
   ensureParentDirectory,
-  findArchivedStubCondition,
   isPathInsideOrSame,
   isPathPresent,
+  removePath,
+} from '../shared/file-system.js';
+import type { CompressionAdapter } from '../vault/compression.js';
+import { restoreDirectoryArchive } from '../vault/directory-archive.js';
+import { readSha256File, readSha256Path } from '../vault/hash.js';
+import { withVaultLock } from '../vault/lock.js';
+import type { SessionManifest } from '../vault/manifest.js';
+import { restorePathForManifest } from '../vault/paths.js';
+import {
+  findArchivedStubCondition,
   moveOpenedStubAside,
   placeRestoredSession,
-  readSha256File,
-  readSha256Path,
-  removePath,
   removeUntouchedStub,
-  restoreDirectoryArchive,
-  restorePathForManifest,
-  type SessionManifest,
-  withVaultLock,
-} from '../archive.js';
-import { allProviders, type SessionOriginKind } from '../providers.js';
+} from '../vault/stub.js';
 
 interface RestoreManifestRequest {
   readonly compression: CompressionAdapter;

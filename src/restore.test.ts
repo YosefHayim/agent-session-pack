@@ -12,26 +12,29 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  copyCompression,
-  createArchiveProvider,
-  listSessionManifestPaths,
-  listVaultSessionManifests,
-  readSessionManifest,
-  type SessionManifest,
-  writeColdSession,
-  writeSessionDirectory,
-  writeSessionManifest,
-} from './archive.js';
-import { packProviderSessions, runPackCommand } from './pack.js';
-import type { DiscoveredSession, ProviderAdapter } from './providers.js';
+import { runPackCommand } from './pack/command.js';
+import { packProviderSessions } from './pack/sessions.js';
+import type { DiscoveredSession, ProviderAdapter } from './providers/types.js';
 import { runEnsureRestoredCommand, runOpenCommand, runRestoreCommand } from './restore/commands.js';
 import { restoreManifest } from './restore/manifest.js';
 import { findPackedSession, type SessionSelectorRequest } from './restore/selector.js';
 import { ensureSessionRestored } from './restore/session.js';
 import { unpackProviderSessions } from './restore/unpack.js';
 import { runUnpackCommand } from './restore/unpack-command.js';
-import { writeSetupSettings } from './setup.js';
+import { writeSetupSettings } from './setup/settings.js';
+import {
+  copyCompression,
+  createArchiveProvider,
+  writeColdSession,
+  writeSessionDirectory,
+} from './testing/sessions.js';
+import {
+  listSessionManifestPaths,
+  listVaultSessionManifests,
+  readSessionManifest,
+  type SessionManifest,
+  writeSessionManifest,
+} from './vault/manifest.js';
 
 type SelectorQuery = Omit<SessionSelectorRequest, 'manifests'>;
 

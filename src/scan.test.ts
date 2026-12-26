@@ -2,22 +2,20 @@ import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { copyCompression, type SessionManifest, writeSessionManifest } from './archive.js';
-import { runPackCommand } from './pack.js';
-import { codexProvider, type DiscoveredSession, type ProviderAdapter } from './providers.js';
-import {
-  createHumanEvidenceReport,
-  createHumanScan,
-  discoverStoreSessions,
-  inspectProviderInventory,
-  runListCommand,
-  runLocalEvidence,
-  runSavingsCommand,
-  runScanCommand,
-  type ScanReport,
-  scanStores,
-  selectNewestSessionWithinSize,
-} from './scan.js';
+import { runPackCommand } from './pack/command.js';
+import { codexProvider } from './providers/codex.js';
+import type { DiscoveredSession, ProviderAdapter } from './providers/types.js';
+import { runSavingsCommand } from './savings/command.js';
+import { runLocalEvidence } from './savings/evidence.js';
+import { createHumanEvidenceReport } from './savings/report.js';
+import { selectNewestSessionWithinSize } from './savings/sample.js';
+import { inspectProviderInventory } from './scan/inventory.js';
+import { runListCommand } from './scan/list-command.js';
+import { createHumanScan } from './scan/report.js';
+import { runScanCommand } from './scan/scan-command.js';
+import { discoverStoreSessions, type ScanReport, scanStores } from './scan/stores.js';
+import { copyCompression } from './testing/sessions.js';
+import { type SessionManifest, writeSessionManifest } from './vault/manifest.js';
 
 function createWorkspace(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'agent-session-pack-scan-stores-'));

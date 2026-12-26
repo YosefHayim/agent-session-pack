@@ -8,6 +8,7 @@ import {
 } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { createDefaultVaultPath } from '../vault/paths.js';
 import {
   createWrappersBinPath,
@@ -173,9 +174,7 @@ function writeLifecycleStatus(
   isJsonRequested: boolean,
 ): void {
   if (isJsonRequested) {
-    const report = { command: 'lifecycle', ...status };
-
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    writeJsonReport({ command: 'lifecycle', ...status });
     return;
   }
 

@@ -1,4 +1,4 @@
-import type { Dirent, Stats } from 'node:fs';
+import type { Dirent } from 'node:fs';
 import { cp, lstat, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -15,7 +15,7 @@ export async function readDirectoryDirents(directory: string): Promise<Dirent[]>
       return [];
     }
 
-    throw new Error(String(error), { cause: error });
+    throw error;
   }
 }
 
@@ -24,19 +24,11 @@ export async function ensureParentDirectory(path: string): Promise<void> {
 }
 
 export async function ensureDirectory(path: string): Promise<void> {
-  try {
-    await mkdir(path, { recursive: true, mode: PRIVATE_DIRECTORY_MODE });
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
-  }
+  await mkdir(path, { recursive: true, mode: PRIVATE_DIRECTORY_MODE });
 }
 
 export async function removePath(path: string): Promise<void> {
-  try {
-    await rm(path, { force: true, recursive: true });
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
-  }
+  await rm(path, { force: true, recursive: true });
 }
 
 export async function movePath(originPath: string, destinationPath: string): Promise<void> {
@@ -50,21 +42,8 @@ export async function movePath(originPath: string, destinationPath: string): Pro
     // A rename fails across devices, so copy and delete the source instead.
   }
 
-  try {
-    await cp(originPath, destinationPath, { recursive: true });
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
-  }
-
+  await cp(originPath, destinationPath, { recursive: true });
   await removePath(originPath);
-}
-
-export async function readStatPath(path: string): Promise<Stats> {
-  try {
-    return await stat(path);
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
-  }
 }
 
 export async function readFileHead(path: string, maxBytes: number): Promise<string> {
@@ -89,40 +68,36 @@ export async function isPathPresent(path: string): Promise<boolean> {
       return false;
     }
 
-    throw new Error(String(error), { cause: error });
+    throw error;
   }
 }
 
 // A link inside a session could point anywhere, so a session that holds one is never packed
 // and an archive that unpacks one is never restored.
 export async function hasSymbolicLink(path: string): Promise<boolean> {
-  try {
-    const pathStat = await lstat(path);
+  const pathStat = await lstat(path);
 
-    if (pathStat.isSymbolicLink()) {
+  if (pathStat.isSymbolicLink()) {
+    return true;
+  }
+
+  if (!pathStat.isDirectory()) {
+    return false;
+  }
+
+  const dirents = await readdir(path, { withFileTypes: true });
+
+  for (const dirent of dirents) {
+    if (dirent.isSymbolicLink()) {
       return true;
     }
 
-    if (!pathStat.isDirectory()) {
-      return false;
+    if (dirent.isDirectory() && (await hasSymbolicLink(join(path, dirent.name)))) {
+      return true;
     }
-
-    const dirents = await readdir(path, { withFileTypes: true });
-
-    for (const dirent of dirents) {
-      if (dirent.isSymbolicLink()) {
-        return true;
-      }
-
-      if (dirent.isDirectory() && (await hasSymbolicLink(join(path, dirent.name)))) {
-        return true;
-      }
-    }
-
-    return false;
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
   }
+
+  return false;
 }
 
 export function isPathInsideOrSame(path: string, parentPath: string): boolean {

@@ -4,6 +4,7 @@ import { scanStores } from '../scan/stores.js';
 import { findVaultPath } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
 import { checkColdAge, DEFAULT_COLD_AFTER } from './duration.js';
 import { createPackPlan } from './plan.js';
@@ -103,7 +104,7 @@ async function packAndPrintReport(packRun: CheckedPackRun): Promise<void> {
   });
 
   if (flags.json == true) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    writeJsonReport(report);
     return;
   }
 
@@ -124,7 +125,7 @@ async function scanAndPrintPlan(packRun: CheckedPackRun): Promise<void> {
   });
 
   if (flags.json == true) {
-    process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
+    writeJsonReport(plan);
     return;
   }
 

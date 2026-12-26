@@ -1,7 +1,6 @@
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SessionOriginKind } from '../providers/types.js';
-import { readStatPath } from '../shared/file-system.js';
 
 export async function measureOriginBytes(
   path: string,
@@ -10,15 +9,11 @@ export async function measureOriginBytes(
   const kind = await findOriginKind(path, originKind);
 
   if (kind == 'file') {
-    const fileStat = await readStatPath(path);
+    const fileStat = await stat(path);
     return fileStat.size;
   }
 
-  try {
-    return await sumFileBytes(path);
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
-  }
+  return sumFileBytes(path);
 }
 
 export async function findOriginKind(
@@ -29,7 +24,7 @@ export async function findOriginKind(
     return originKind;
   }
 
-  const pathStat = await readStatPath(path);
+  const pathStat = await stat(path);
 
   if (pathStat.isDirectory()) {
     return 'directory';

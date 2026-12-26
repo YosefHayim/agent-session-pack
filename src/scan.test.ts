@@ -312,6 +312,7 @@ describe('scan command', () => {
 
     expect(commandExit.exitCode).toBe(2);
     expect(stderrWrites.join('')).toContain('Unknown provider: not-a-provider');
+    expect(stdoutWrites.join('')).toBe('');
   });
 
   it('writes empty JSON sessions for a synthetic empty store', async () => {
@@ -720,6 +721,7 @@ describe('savings command', () => {
 
     expect(commandExit.exitCode).toBe(2);
     expect(stderrWrites.join('')).toContain('Unknown provider: nope');
+    expect(stdoutWrites.join('')).toBe('');
   });
 
   it('writes empty JSON evidence for a synthetic empty home', async () => {

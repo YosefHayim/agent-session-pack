@@ -48,6 +48,12 @@ export async function runPackCommand(flags: PackFlags): Promise<CommandExit> {
     return { exitCode: EXIT_CODES.failed };
   }
 
+  const { providers, isProviderUnknown } = selectProviders(flags.provider, flags.providers);
+
+  if (isProviderUnknown) {
+    return { exitCode: EXIT_CODES.wrongUsage };
+  }
+
   if (flags.apply == true && flags.confirmed != true) {
     process.stderr.write('Cancelled. Re-run with --apply and confirm with y to pack sessions.\n\n');
     return { exitCode: EXIT_CODES.wrongUsage };
@@ -66,7 +72,6 @@ export async function runPackCommand(flags: PackFlags): Promise<CommandExit> {
     return { exitCode: EXIT_CODES.wrongUsage };
   }
 
-  const { providers, isProviderUnknown } = selectProviders(flags.provider, flags.providers);
   const packRun = {
     flags,
     home,
@@ -79,10 +84,6 @@ export async function runPackCommand(flags: PackFlags): Promise<CommandExit> {
     await packAndPrintReport(packRun);
   } else {
     await scanAndPrintPlan(packRun);
-  }
-
-  if (isProviderUnknown) {
-    return { exitCode: EXIT_CODES.wrongUsage };
   }
 
   return { exitCode: EXIT_CODES.success };

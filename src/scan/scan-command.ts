@@ -19,11 +19,8 @@ export async function runScanCommand(flags: {
 
   const { providers, isProviderUnknown } = selectProviders(flags.provider, flags.providers);
 
-  // An unknown provider still prints the empty scan, then exits as wrong usage.
-  let exitCode: number = EXIT_CODES.success;
-
   if (isProviderUnknown) {
-    exitCode = EXIT_CODES.wrongUsage;
+    return { exitCode: EXIT_CODES.wrongUsage };
   }
 
   const stores = listDefaultSessionStores(providers, home);
@@ -31,9 +28,9 @@ export async function runScanCommand(flags: {
 
   if (flags.json == true) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    return { exitCode };
+    return { exitCode: EXIT_CODES.success };
   }
 
   console.log(createHumanScan(report));
-  return { exitCode };
+  return { exitCode: EXIT_CODES.success };
 }

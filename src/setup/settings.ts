@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { ProviderId } from '../providers/types.js';
+import { allProviders } from '../providers/all.js';
+import type { ProviderAdapter, ProviderId } from '../providers/types.js';
 import {
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
@@ -21,12 +22,10 @@ export interface SetupSettings {
   readonly packOnAgentExit?: boolean;
 }
 
-export const DEFAULT_PROVIDER_IDS: ReadonlyArray<ProviderId> = [
-  'codex',
-  'claude',
-  'grok',
-  'gemini',
-];
+// Saved when settings are written before setup asked which agents to manage.
+export const DEFAULT_PROVIDER_IDS = allProviders.map(function toProviderId(provider) {
+  return provider.id;
+});
 
 export function isRestoreOnLaunchEnabled(settings: SetupSettings | null): boolean {
   return settings?.restoreOnLaunch == true;
@@ -63,6 +62,19 @@ export async function findVaultPath(home: string): Promise<string> {
   }
 
   return savedSettings.vaultPath;
+}
+
+// Before the first setup nothing is chosen yet, so every agent is included.
+export async function findChosenProviders(home: string): Promise<ReadonlyArray<ProviderAdapter>> {
+  const savedSettings = await readSetupSettings(home);
+
+  if (savedSettings == null) {
+    return allProviders;
+  }
+
+  return allProviders.filter(function isChosenInSetup(provider) {
+    return savedSettings.providers.includes(provider.id);
+  });
 }
 
 interface SettingsToWrite {

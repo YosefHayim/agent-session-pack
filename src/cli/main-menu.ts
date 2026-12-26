@@ -1,12 +1,8 @@
 import { runPackFlow } from '../pack/menu.js';
-import {
-  type InteractiveCliRequest,
-  type PromptOption,
-  runWithSpinner,
-} from '../prompts/adapter.js';
+import type { InteractiveCliRequest, PromptOption } from '../prompts/adapter.js';
 import { terminalPromptAdapter } from '../prompts/terminal.js';
 import { runRestoreFlow } from '../restore/unpack-command.js';
-import { runSavingsCommand } from '../savings/command.js';
+import { runSavingsFlow } from '../savings/menu.js';
 import { runReviewSessions } from '../scan/review-menu.js';
 import { runFirstSetup } from '../setup/first-setup.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
@@ -59,19 +55,8 @@ export async function runInteractiveCli(request: InteractiveCliRequest = {}): Pr
     case 'setup':
       await runFirstSetup({ ...request, prompts, showIntro: false });
       return { exitCode: EXIT_CODES.success };
-    case 'savings': {
-      const savingsExit = await runWithSpinner({
-        prompts,
-        startMessage: 'Checking savings...',
-        stopMessage: 'Savings check complete.',
-        task: function checkSavings() {
-          return runSavingsCommand({});
-        },
-      });
-
-      prompts.outro('Original sessions touched: no');
-      return savingsExit;
-    }
+    case 'savings':
+      return runSavingsFlow({ ...request, prompts });
     case 'review':
       return runReviewSessions({ ...request, prompts });
     case 'pack':

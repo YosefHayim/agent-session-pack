@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { constants } from 'node:os';
 import { parseOptionalProvider } from '../providers/all.js';
 import { readSetupSettings } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
@@ -13,6 +14,8 @@ import {
 } from './stub-watch.js';
 
 const SHORTEST_POLL_INTERVAL_MS = 100;
+// Shells report a program stopped by a signal as 128 plus the signal number.
+const SIGNAL_EXIT_CODE_BASE = 128;
 
 interface WatchFlags {
   readonly provider: string | undefined;
@@ -104,8 +107,13 @@ function startWatchedProgram(commandLine: [string, ...string[]], progress: Watch
   const [program, ...programArguments] = commandLine;
   const child = spawn(program, programArguments, { stdio: 'inherit', env: process.env });
 
-  child.on('exit', function recordProgramExit(code) {
-    progress.programExitCode = code ?? 0;
+  child.on('exit', function recordProgramExit(code, signal) {
+    progress.programExitCode = code;
+
+    if (signal != null) {
+      progress.programExitCode = SIGNAL_EXIT_CODE_BASE + constants.signals[signal];
+    }
+
     progress.isStopRequested = true;
   });
 

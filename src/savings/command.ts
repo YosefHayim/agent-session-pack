@@ -11,14 +11,16 @@ import { createHumanEvidenceReport } from './report.js';
 export async function runSavingsCommand(flags: {
   readonly provider?: string;
   readonly json?: boolean;
+  readonly home?: string;
+  readonly providers?: ReadonlyArray<ProviderAdapter>;
 }): Promise<CommandExit> {
-  const home = requireHome();
+  const home = requireHome(flags.home);
 
   if (home == null) {
     return { exitCode: EXIT_CODES.failed };
   }
 
-  const { providers, isProviderUnknown } = selectProviders(flags.provider);
+  const { providers, isProviderUnknown } = selectProviders(flags.provider, flags.providers);
 
   // An unknown provider still prints the empty report, then exits as wrong usage.
   let exitCode: number = EXIT_CODES.success;

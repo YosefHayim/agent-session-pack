@@ -155,8 +155,8 @@ pnpm install
 pnpm check
 ```
 
-`pnpm check` lints, typechecks, tests, then builds. Tests never read or change your real session folders. Instructions for coding agents are in [AGENTS.md](AGENTS.md).
+`pnpm check` lints, typechecks, tests, then builds. Tests never read or change your real session folders.
 
 ## License
 
-MIT.
+[MIT](LICENSE).

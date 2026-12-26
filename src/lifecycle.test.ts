@@ -19,9 +19,15 @@ import { watchSessionStubs } from './lifecycle/stub-watch.js';
 import { runWatchCommand } from './lifecycle/watch-command.js';
 import { createWrapperScript, quoteForBash } from './lifecycle/wrapper-script.js';
 import { createWrappersBinPath, installLifecycleWrappers } from './lifecycle/wrappers.js';
+import { allProviders } from './providers/all.js';
 import type { DiscoveredSession, ProviderAdapter } from './providers/types.js';
 import { ensureSessionRestored } from './restore/session.js';
-import { createSettingsPath, type SetupSettings, writeSetupSettings } from './setup/settings.js';
+import {
+  createSettingsPath,
+  findChosenProviders,
+  type SetupSettings,
+  writeSetupSettings,
+} from './setup/settings.js';
 import { copyCompression, createArchiveProvider, writeColdSession } from './testing/sessions.js';
 import type { CompressionAdapter } from './vault/compression.js';
 import { listVaultSessionManifests, writeSessionManifest } from './vault/manifest.js';
@@ -221,6 +227,40 @@ describe('packColdSessionsOnClose', () => {
     });
 
     await expect(readFile(session.path, 'utf8')).resolves.toBe(sessionJsonl);
+  });
+
+  it('packs on exit only the agents chosen in setup', async () => {
+    const home = await createWorkspace();
+    const vaultPath = join(home, 'vault');
+    const session = await writeColdSession({
+      home,
+      relativeDir: join('.codex', 'sessions', '2026', '06', '01'),
+      fileName: 'late-fee.jsonl',
+      sessionJsonl: '{"type":"user","text":"late fee"}\n',
+      modifiedAt: coldModifiedAtPackColdSessionsOnClose,
+    });
+    const settings = createSettings(vaultPath, true);
+    const closedCodex = {
+      home,
+      provider: 'codex' as const,
+      now: nowPackColdSessionsOnClose,
+      compression: copyCompression,
+    };
+
+    await packColdSessionsOnClose({
+      ...closedCodex,
+      settings: { ...settings, providers: ['claude'] },
+    });
+
+    await expect(listVaultSessionManifests(vaultPath)).resolves.toHaveLength(0);
+
+    await packColdSessionsOnClose({
+      ...closedCodex,
+      settings: { ...settings, providers: ['codex'] },
+    });
+
+    const manifests = await listVaultSessionManifests(vaultPath);
+    expect(manifests.map((manifest) => manifest.originalPath)).toEqual([session.path]);
   });
 
   it('leaves a backup-only cursor store unchanged', async () => {
@@ -456,6 +496,15 @@ describe('lifecycle command', () => {
     vi.restoreAllMocks();
   });
 
+  it('leaves out no agent when it is enabled before setup asked which agents to manage', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'asp-lifecycle-'));
+
+    await runLifecycleCommand({ action: 'enable', json: true, home });
+    const chosenProviders = await findChosenProviders(home);
+
+    expect(chosenProviders).toEqual(allProviders);
+  });
+
   it('enables restore-on-launch and reports status as JSON', async () => {
     const home = await mkdtemp(join(tmpdir(), 'asp-lifecycle-'));
     const now = new Date('2026-07-07T00:00:00.000Z');
@@ -605,6 +654,24 @@ describe('watch command', () => {
     });
 
     expect(commandExit.exitCode).toBe(3);
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['SIGTERM', 143],
+    ['SIGKILL', 137],
+  ])('fails when the program it runs is stopped by %s', async (signal, expectedExitCode) => {
+    const home = await mkdtemp(join(tmpdir(), 'asp-watch-signal-'));
+
+    const commandExit = await runWatchCommand({
+      execArgv: [process.execPath, '-e', `process.kill(process.pid, '${signal}')`],
+      home,
+      json: undefined,
+      pollMs: '100',
+      provider: undefined,
+    });
+
+    expect(commandExit.exitCode).toBe(expectedExitCode);
     await rm(home, { recursive: true, force: true });
   });
 });

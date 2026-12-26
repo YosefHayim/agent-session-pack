@@ -9,7 +9,7 @@ import {
   type ProviderInventoryReport,
 } from '../scan/inventory.js';
 import { HOME_NOT_SET_CANCEL_MESSAGE, readHomeFolder } from '../shared/home-folder.js';
-import { writeSetupSettings } from './settings.js';
+import { readSetupSettings, type SetupSettings, writeSetupSettings } from './settings.js';
 import { askColdThreshold, askProviderSelection, askVaultPath } from './setup-questions.js';
 
 interface FirstSetupRequest extends InteractiveCliRequest {
@@ -62,21 +62,33 @@ export async function runFirstSetup(
   }
 
   const timestamp = now.toISOString();
+  const earlierSettings = await readEarlierSettings(home);
 
   await writeSetupSettings({
     home,
     config: {
+      // Setup does not ask about lifecycle, so the lifecycle settings stay as they were.
+      ...earlierSettings,
       version: 1,
       providers: [...answers.providers],
       vaultPath: answers.vaultPath,
       coldAfter: answers.coldAfter,
-      createdAt: timestamp,
+      createdAt: earlierSettings?.createdAt ?? timestamp,
       updatedAt: timestamp,
     },
   });
 
   prompts.outro(createSetupSavedMessage());
   return 'saved';
+}
+
+// Running setup again is how a damaged settings file gets repaired, so it must not stop setup.
+async function readEarlierSettings(home: string): Promise<SetupSettings | null> {
+  try {
+    return await readSetupSettings(home);
+  } catch {
+    return null;
+  }
 }
 
 interface SetupAnswers {

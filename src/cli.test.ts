@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,13 +8,14 @@ import { runDoctorCommand } from './cli/doctor.js';
 import { createHumanAgentGuide, createStructuredAgentGuide, runGuideCommand } from './cli/guide.js';
 import { createCommandUsage } from './cli/help.js';
 import { readCliInvocation, rewriteCommandFlagAliases } from './cli/invocation.js';
-import { canRunInteractiveCli, createMainMenuChoices } from './cli/main-menu.js';
+import { canRunInteractiveCli, createMainMenuChoices, runInteractiveCli } from './cli/main-menu.js';
 import { readPackageVersion } from './cli/package-version.js';
 import { isCliEntrypoint } from './cli.js';
 import { runPackFlow } from './pack/menu.js';
 import type { PromptAdapter, PromptOption } from './prompts/adapter.js';
 import type { ProviderAdapter } from './providers/types.js';
 import { runFirstSetup } from './setup/first-setup.js';
+import { createSettingsPath, readSetupSettings, writeSetupSettings } from './setup/settings.js';
 
 describe('readCliInvocation', () => {
   it('fills the invocation from known flags', () => {
@@ -410,6 +411,133 @@ describe('interactive CLI flow', () => {
     vi.restoreAllMocks();
     expect(prompts.confirms[1]).toMatchObject({ message: expect.stringContaining(vaultPath) });
   });
+
+  it('keeps the lifecycle settings and first creation date when setup runs again', async () => {
+    const home = await createWorkspace();
+    const root = join(home, '.codex', 'sessions');
+    await mkdir(root, { recursive: true });
+    await writeSetupSettings({
+      home,
+      config: {
+        version: 1,
+        providers: ['claude'],
+        vaultPath: join(home, '.agent-session-pack'),
+        coldAfter: '30d',
+        createdAt: '2026-06-01T00:00:00.000Z',
+        updatedAt: '2026-06-01T00:00:00.000Z',
+        restoreOnLaunch: true,
+        restoreCacheAfter: '3d',
+        packOnAgentExit: true,
+      },
+    });
+
+    await runFirstSetup({
+      home,
+      now: new Date('2026-07-07T00:00:00.000Z'),
+      prompts: createPromptAdapter([['codex'], '7d', 'default', true]),
+      providers: [createProvider(root)],
+    });
+
+    await expect(readSetupSettings(home)).resolves.toMatchObject({
+      providers: ['codex'],
+      coldAfter: '7d',
+      createdAt: '2026-06-01T00:00:00.000Z',
+      updatedAt: '2026-07-07T00:00:00.000Z',
+      restoreOnLaunch: true,
+      restoreCacheAfter: '3d',
+      packOnAgentExit: true,
+    });
+  });
+
+  it('replaces a damaged settings file when setup runs again', async () => {
+    const home = await createWorkspace();
+    const root = join(home, '.codex', 'sessions');
+    await mkdir(root, { recursive: true });
+    await mkdir(join(home, '.agent-session-pack'));
+    await writeFile(createSettingsPath(home), 'not json');
+
+    await runFirstSetup({
+      home,
+      prompts: createPromptAdapter([['codex'], '7d', 'default', true]),
+      providers: [createProvider(root)],
+    });
+
+    await expect(readSetupSettings(home)).resolves.toMatchObject({ providers: ['codex'] });
+  });
+});
+
+describe('agents chosen in setup', () => {
+  const printed: string[] = [];
+
+  beforeEach(async () => {
+    printed.length = 0;
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      printed.push(String(chunk));
+      return true;
+    });
+    vi.spyOn(console, 'log').mockImplementation((message) => {
+      printed.push(String(message));
+    });
+    // The menu must use the home folder it was given, so HOME points at an empty one.
+    vi.stubEnv('HOME', await createWorkspace());
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  async function createHomeWithCodexAndClaudeSessions(): Promise<string> {
+    const home = await createWorkspace();
+    const sessionPaths = [
+      join(home, '.codex', 'sessions', 'late-fee.jsonl'),
+      join(home, '.claude', 'projects', 'shop', 'refund.jsonl'),
+    ];
+    const coldDate = new Date('2026-06-01T00:00:00.000Z');
+
+    for (const sessionPath of sessionPaths) {
+      await mkdir(dirname(sessionPath), { recursive: true });
+      await writeFile(sessionPath, '{"type":"user","text":"hello"}\n');
+      await utimes(sessionPath, coldDate, coldDate);
+    }
+
+    return home;
+  }
+
+  it.each(['savings', 'review', 'pack'])(
+    'limit what the menu action "%s" touches',
+    async (action) => {
+      const home = await createHomeWithCodexAndClaudeSessions();
+      await writeSetupSettings({
+        home,
+        config: {
+          version: 1,
+          providers: ['codex'],
+          vaultPath: join(home, '.agent-session-pack'),
+          coldAfter: '7d',
+          createdAt: '2026-06-01T00:00:00.000Z',
+          updatedAt: '2026-06-01T00:00:00.000Z',
+        },
+      });
+
+      await runInteractiveCli({ home, prompts: createPromptAdapter([action, true, false]) });
+
+      expect(printed.join('')).toContain('codex');
+      expect(printed.join('')).not.toContain('claude');
+    },
+  );
+
+  it.each(['savings', 'review', 'pack'])(
+    'are every agent for "%s" before setup',
+    async (action) => {
+      const home = await createHomeWithCodexAndClaudeSessions();
+
+      await runInteractiveCli({ home, prompts: createPromptAdapter([action, true, false]) });
+
+      expect(printed.join('')).toContain('codex');
+      expect(printed.join('')).toContain('claude');
+    },
+  );
 });
 
 describe('runNamedCommand', () => {

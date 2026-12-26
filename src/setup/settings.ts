@@ -23,13 +23,9 @@ export interface SetupSettings {
 }
 
 // Saved when settings are written before setup asked which agents to manage.
-export const DEFAULT_PROVIDER_IDS = allProviders
-  .filter(function isArchiveProvider(provider) {
-    return provider.mode == 'archive';
-  })
-  .map(function toProviderId(provider) {
-    return provider.id;
-  });
+export const DEFAULT_PROVIDER_IDS = allProviders.map(function toProviderId(provider) {
+  return provider.id;
+});
 
 export function isRestoreOnLaunchEnabled(settings: SetupSettings | null): boolean {
   return settings?.restoreOnLaunch == true;

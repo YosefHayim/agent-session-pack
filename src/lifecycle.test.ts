@@ -19,6 +19,7 @@ import { watchSessionStubs } from './lifecycle/stub-watch.js';
 import { runWatchCommand } from './lifecycle/watch-command.js';
 import { createWrapperScript, quoteForBash } from './lifecycle/wrapper-script.js';
 import { createWrappersBinPath, installLifecycleWrappers } from './lifecycle/wrappers.js';
+import { allProviders } from './providers/all.js';
 import type { DiscoveredSession, ProviderAdapter } from './providers/types.js';
 import { ensureSessionRestored } from './restore/session.js';
 import {
@@ -500,11 +501,8 @@ describe('lifecycle command', () => {
 
     await runLifecycleCommand({ action: 'enable', json: true, home });
     const chosenProviders = await findChosenProviders(home);
-    const chosenIds = chosenProviders.map((provider) => provider.id);
 
-    expect(chosenIds).toEqual(
-      expect.arrayContaining(['codex', 'claude', 'kiro', 'grok', 'kimi', 'opencode', 'gemini']),
-    );
+    expect(chosenProviders).toEqual(allProviders);
   });
 
   it('enables restore-on-launch and reports status as JSON', async () => {

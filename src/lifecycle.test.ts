@@ -21,7 +21,12 @@ import { createWrapperScript, quoteForBash } from './lifecycle/wrapper-script.js
 import { createWrappersBinPath, installLifecycleWrappers } from './lifecycle/wrappers.js';
 import type { DiscoveredSession, ProviderAdapter } from './providers/types.js';
 import { ensureSessionRestored } from './restore/session.js';
-import { createSettingsPath, type SetupSettings, writeSetupSettings } from './setup/settings.js';
+import {
+  createSettingsPath,
+  findChosenProviders,
+  type SetupSettings,
+  writeSetupSettings,
+} from './setup/settings.js';
 import { copyCompression, createArchiveProvider, writeColdSession } from './testing/sessions.js';
 import type { CompressionAdapter } from './vault/compression.js';
 import { listVaultSessionManifests, writeSessionManifest } from './vault/manifest.js';
@@ -488,6 +493,18 @@ describe('lifecycle command', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('leaves out no agent when it is enabled before setup asked which agents to manage', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'asp-lifecycle-'));
+
+    await runLifecycleCommand({ action: 'enable', json: true, home });
+    const chosenProviders = await findChosenProviders(home);
+    const chosenIds = chosenProviders.map((provider) => provider.id);
+
+    expect(chosenIds).toEqual(
+      expect.arrayContaining(['codex', 'claude', 'kiro', 'grok', 'kimi', 'opencode', 'gemini']),
+    );
   });
 
   it('enables restore-on-launch and reports status as JSON', async () => {

@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { ProviderId } from '../providers/types.js';
+import { allProviders } from '../providers/all.js';
+import type { ProviderAdapter, ProviderId } from '../providers/types.js';
 import {
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
@@ -63,6 +64,19 @@ export async function findVaultPath(home: string): Promise<string> {
   }
 
   return savedSettings.vaultPath;
+}
+
+// Before the first setup nothing is chosen yet, so every agent is included.
+export async function findChosenProviders(home: string): Promise<ReadonlyArray<ProviderAdapter>> {
+  const savedSettings = await readSetupSettings(home);
+
+  if (savedSettings == null) {
+    return allProviders;
+  }
+
+  return allProviders.filter(function isChosenInSetup(provider) {
+    return savedSettings.providers.includes(provider.id);
+  });
 }
 
 interface SettingsToWrite {

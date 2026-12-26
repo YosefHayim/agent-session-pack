@@ -223,6 +223,40 @@ describe('packColdSessionsOnClose', () => {
     await expect(readFile(session.path, 'utf8')).resolves.toBe(sessionJsonl);
   });
 
+  it('packs on exit only the agents chosen in setup', async () => {
+    const home = await createWorkspace();
+    const vaultPath = join(home, 'vault');
+    const session = await writeColdSession({
+      home,
+      relativeDir: join('.codex', 'sessions', '2026', '06', '01'),
+      fileName: 'late-fee.jsonl',
+      sessionJsonl: '{"type":"user","text":"late fee"}\n',
+      modifiedAt: coldModifiedAtPackColdSessionsOnClose,
+    });
+    const settings = createSettings(vaultPath, true);
+    const closedCodex = {
+      home,
+      provider: 'codex' as const,
+      now: nowPackColdSessionsOnClose,
+      compression: copyCompression,
+    };
+
+    await packColdSessionsOnClose({
+      ...closedCodex,
+      settings: { ...settings, providers: ['claude'] },
+    });
+
+    await expect(listVaultSessionManifests(vaultPath)).resolves.toHaveLength(0);
+
+    await packColdSessionsOnClose({
+      ...closedCodex,
+      settings: { ...settings, providers: ['codex'] },
+    });
+
+    const manifests = await listVaultSessionManifests(vaultPath);
+    expect(manifests.map((manifest) => manifest.originalPath)).toEqual([session.path]);
+  });
+
   it('leaves a backup-only cursor store unchanged', async () => {
     const home = await createWorkspace();
     const vaultPath = join(home, 'vault');
@@ -605,6 +639,24 @@ describe('watch command', () => {
     });
 
     expect(commandExit.exitCode).toBe(3);
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['SIGTERM', 143],
+    ['SIGKILL', 137],
+  ])('fails when the program it runs is stopped by %s', async (signal, expectedExitCode) => {
+    const home = await mkdtemp(join(tmpdir(), 'asp-watch-signal-'));
+
+    const commandExit = await runWatchCommand({
+      execArgv: [process.execPath, '-e', `process.kill(process.pid, '${signal}')`],
+      home,
+      json: undefined,
+      pollMs: '100',
+      provider: undefined,
+    });
+
+    expect(commandExit.exitCode).toBe(expectedExitCode);
     await rm(home, { recursive: true, force: true });
   });
 });

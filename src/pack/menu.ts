@@ -1,12 +1,11 @@
 import type { InteractiveCliRequest, PromptAdapter } from '../prompts/adapter.js';
-import { allProviders } from '../providers/all.js';
 import type { ProviderAdapter } from '../providers/types.js';
 import {
   createProviderInventoryTable,
   loadInventoryWithSpinner,
   type ProviderInventoryReport,
 } from '../scan/inventory.js';
-import { findVaultPath } from '../setup/settings.js';
+import { findChosenProviders, findVaultPath } from '../setup/settings.js';
 import { describeBytes } from '../shared/byte-text.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { HOME_NOT_SET_CANCEL_MESSAGE, readHomeFolder } from '../shared/home-folder.js';
@@ -32,7 +31,7 @@ export async function runPackFlow(
 
   // The inventory, the preview and the apply step must all look at the same sessions.
   const now = request.now ?? new Date();
-  const providers = request.providers ?? allProviders;
+  const providers = request.providers ?? (await findChosenProviders(home));
   const inventory = await loadInventoryWithSpinner({
     home,
     now,

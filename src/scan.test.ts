@@ -224,6 +224,26 @@ describe('human scan output', () => {
     expect(lines[3]).toContain('...');
     expect(lines[3]).not.toContain('This title is intentionally long');
   });
+
+  it('prints titles and paths without terminal control characters', () => {
+    const printout = createHumanScan({
+      sessions: [
+        {
+          id: 'session-1',
+          provider: 'claude',
+          title: '\u001b[31mlate fee\u0007',
+          slug: 'late-fee',
+          originalPath: '/sessions/\u001b]0;renamed\u0007.jsonl',
+          modifiedAt: new Date('2026-07-06T10:00:00.000Z'),
+          sizeBytes: 1234,
+        },
+      ],
+    });
+
+    expect(printout).toContain('late fee');
+    expect(printout).not.toContain('\u001b');
+    expect(printout).not.toContain('\u0007');
+  });
 });
 
 function createWorkspaceCommand(): Promise<string> {

@@ -37,10 +37,11 @@ export async function packColdSessionsOnClose(
   let providers = request.providers;
 
   if (providers == null) {
-    providers = allProviders.filter(function isArchiveProviderThatClosed(provider) {
+    providers = allProviders.filter(function isChosenArchiveProviderThatClosed(provider) {
       const isClosedProvider = request.provider == null || provider.id == request.provider;
+      const isChosenInSetup = settings.providers.includes(provider.id);
 
-      return provider.mode == 'archive' && isClosedProvider;
+      return provider.mode == 'archive' && isClosedProvider && isChosenInSetup;
     });
   }
 

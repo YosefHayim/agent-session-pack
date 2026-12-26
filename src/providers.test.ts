@@ -5,16 +5,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
+import { listDefaultSessionStores } from './providers/all.js';
 import { claudeCodeProvider } from './providers/claude.js';
 import { codexProvider } from './providers/codex.js';
 import { devinProvider } from './providers/devin.js';
 import { measureDirectorySession } from './providers/folder-sessions.js';
+import { geminiProvider } from './providers/gemini.js';
 import { grokProvider } from './providers/grok.js';
 import { collectJsonlSessions } from './providers/jsonl-sessions.js';
 import { kimiProvider } from './providers/kimi.js';
 import { readSessionIdFromPath } from './providers/session-id.js';
 import { readSessionTitle, slugifyTitle } from './providers/session-title.js';
 import { readProviderId } from './providers/types.js';
+import { scanStores } from './scan/stores.js';
 
 describe('readProviderId', () => {
   it('returns null for an unknown provider word', () => {
@@ -208,6 +211,48 @@ describe('jsonlSessions', () => {
 function createWorkspaceDirectorySessions(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'agent-session-pack-directory-sessions-'));
 }
+
+describe('Gemini sessions', () => {
+  async function listGeminiSessionPaths(home: string): Promise<string[]> {
+    const scanReport = await scanStores({
+      providers: [geminiProvider],
+      stores: listDefaultSessionStores([geminiProvider], home),
+    });
+
+    return scanReport.sessions.map((session) => session.originalPath).sort();
+  }
+
+  it('lists every session folder once, wherever it is stored', async () => {
+    const home = await createWorkspaceDirectorySessions();
+    const sessionPaths = [
+      join(home, '.gemini', 'saved', 'refund'),
+      join(home, '.gemini', 'tmp', 'a', 'b', 'c', 'd', 'deepest'),
+      join(home, '.gemini', 'tmp', 'late-fee'),
+    ];
+
+    for (const sessionPath of sessionPaths) {
+      await mkdir(sessionPath, { recursive: true });
+      await writeFile(join(sessionPath, 'session.json'), '{}');
+    }
+
+    await expect(listGeminiSessionPaths(home)).resolves.toEqual(sessionPaths);
+  });
+
+  it('lists every single-file session once, also next to session folders', async () => {
+    const home = await createWorkspaceDirectorySessions();
+    const sessionFolder = join(home, '.gemini', 'saved', 'refund');
+    const sessionFile = join(home, '.gemini', 'tmp', 'late-fee.jsonl');
+    await mkdir(join(home, '.gemini', 'tmp'), { recursive: true });
+    await writeFile(sessionFile, '{"type":"user","text":"late fee"}\n');
+
+    await expect(listGeminiSessionPaths(home)).resolves.toEqual([sessionFile]);
+
+    await mkdir(sessionFolder, { recursive: true });
+    await writeFile(join(sessionFolder, 'session.json'), '{}');
+
+    await expect(listGeminiSessionPaths(home)).resolves.toEqual([sessionFolder, sessionFile]);
+  });
+});
 
 describe('directorySessions', () => {
   it('discovers Grok multi-file session directories and skips active sessions', async () => {

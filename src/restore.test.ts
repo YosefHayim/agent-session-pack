@@ -25,17 +25,12 @@ import {
 } from './archive.js';
 import { packProviderSessions, runPackCommand } from './pack.js';
 import type { DiscoveredSession, ProviderAdapter } from './providers.js';
-import {
-  ensureSessionRestored,
-  findSessionSelector,
-  restoreManifest,
-  runEnsureRestoredCommand,
-  runOpenCommand,
-  runRestoreCommand,
-  runUnpackCommand,
-  type SessionSelectorRequest,
-  unpackProviderSessions,
-} from './restore.js';
+import { runEnsureRestoredCommand, runOpenCommand, runRestoreCommand } from './restore/commands.js';
+import { restoreManifest } from './restore/manifest.js';
+import { findPackedSession, type SessionSelectorRequest } from './restore/selector.js';
+import { ensureSessionRestored } from './restore/session.js';
+import { unpackProviderSessions } from './restore/unpack.js';
+import { runUnpackCommand } from './restore/unpack-command.js';
 import { writeSetupSettings } from './setup.js';
 
 type SelectorQuery = Omit<SessionSelectorRequest, 'manifests'>;
@@ -77,7 +72,7 @@ const sessionManifests: ReadonlyArray<SessionManifest> = [
 ];
 
 function readSelection(query: SelectorQuery) {
-  return findSessionSelector({ ...query, manifests: sessionManifests });
+  return findPackedSession({ ...query, manifests: sessionManifests });
 }
 
 describe('session selector', () => {

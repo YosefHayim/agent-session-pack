@@ -19,13 +19,8 @@ import {
   runWithSpinner,
   terminalPromptAdapter,
 } from './prompts.js';
-import {
-  runEnsureRestoredCommand,
-  runOpenCommand,
-  runRestoreCommand,
-  runRestoreFlow,
-  runUnpackCommand,
-} from './restore.js';
+import { runEnsureRestoredCommand, runOpenCommand, runRestoreCommand } from './restore/commands.js';
+import { runRestoreFlow, runUnpackCommand } from './restore/unpack-command.js';
 import { runListCommand, runReviewSessions, runSavingsCommand, runScanCommand } from './scan.js';
 import { runFirstSetup, runInitCommand } from './setup.js';
 

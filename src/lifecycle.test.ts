@@ -32,7 +32,7 @@ import {
   watchSessionStubs,
 } from './lifecycle.js';
 import type { DiscoveredSession, ProviderAdapter } from './providers.js';
-import { ensureSessionRestored } from './restore.js';
+import { ensureSessionRestored } from './restore/session.js';
 import { createSettingsPath, type SetupSettings, writeSetupSettings } from './setup.js';
 
 const now = new Date('2026-07-08T12:00:00.000Z');

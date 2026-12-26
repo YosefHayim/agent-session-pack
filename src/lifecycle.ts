@@ -25,7 +25,7 @@ import {
   parseOptionalProvider,
   readProviderId,
 } from './providers.js';
-import { type EnsureRestoredReport, ensureSessionRestored } from './restore.js';
+import { type EnsureRestoredReport, ensureSessionRestored } from './restore/session.js';
 import {
   DEFAULT_PROVIDER_IDS,
   isRestoreOnLaunchEnabled,

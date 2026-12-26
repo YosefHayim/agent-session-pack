@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DiscoveredSession, SessionOriginKind } from '../providers/types.js';
 import type { SessionManifest } from './manifest.js';
@@ -16,16 +16,34 @@ export function archivePathForSession(
   originKind: SessionOriginKind,
 ): string {
   const archiveKey = createSessionArchiveKey(session.id, session.originalPath);
-  const archiveFolder = join(vaultPath, 'archives', session.provider);
 
-  if (originKind == 'directory') {
-    return join(archiveFolder, `${archiveKey}.tar.zst`);
-  }
-
-  return join(archiveFolder, `${archiveKey}.jsonl.zst`);
+  return join(vaultPath, 'archives', session.provider, createArchiveName(archiveKey, originKind));
 }
 
-export function createSessionManifestPath(vaultPath: string, session: DiscoveredSession): string {
+// The random part keeps the new archive apart from the one it replaces, so both exist until the
+// new one is proven. The manifest says which archive belongs to the session.
+export function createReplacementArchivePath(
+  vaultPath: string,
+  session: DiscoveredSession,
+  originKind: SessionOriginKind,
+): string {
+  const archiveKey = createSessionArchiveKey(session.id, session.originalPath);
+  const archiveName = createArchiveName(`${archiveKey}-${randomUUID()}`, originKind);
+
+  return join(vaultPath, 'archives', session.provider, archiveName);
+}
+
+function createArchiveName(nameWithoutExtension: string, originKind: SessionOriginKind): string {
+  if (originKind == 'directory') {
+    return `${nameWithoutExtension}.tar.zst`;
+  }
+
+  return `${nameWithoutExtension}.jsonl.zst`;
+}
+
+type SessionLocation = Pick<DiscoveredSession, 'id' | 'originalPath' | 'provider'>;
+
+export function createSessionManifestPath(vaultPath: string, session: SessionLocation): string {
   const archiveKey = createSessionArchiveKey(session.id, session.originalPath);
 
   return join(vaultPath, 'manifests', session.provider, `${archiveKey}.json`);

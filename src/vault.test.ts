@@ -8,6 +8,7 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -88,6 +89,7 @@ describe('archive and manifest names', () => {
       slug: 'late-fee',
       modifiedAt: new Date('2026-07-01T00:00:00.000Z'),
       sizeBytes: 1,
+      sourceKind: 'file',
     } as const;
 
     expect(archivePathForSession('/vault', session, 'file')).toBe(
@@ -362,6 +364,18 @@ describe('archiveWriter', () => {
     const missingPath = join(workspace, 'already-gone.jsonl');
 
     await expect(removeOriginalSession(missingPath)).rejects.toThrow(missingPath);
+  });
+
+  it('never removes a session path that has turned into a link', async function keepsLinkedSession() {
+    const workspace = await createWorkspaceWriter();
+    const linkedFilePath = join(workspace, 'someone-elses-file.jsonl');
+    const sessionPath = join(workspace, 'session.jsonl');
+    await writeFile(linkedFilePath, 'keep me');
+    await symlink(linkedFilePath, sessionPath);
+
+    await expect(removeOriginalSession(sessionPath)).rejects.toThrow('it is now a symbolic link');
+
+    await expect(readFile(sessionPath, 'utf8')).resolves.toBe('keep me');
   });
 
   it('restores a directory archive to the original path after hash verification', async () => {
@@ -856,6 +870,7 @@ describe('listVaultSessionManifests', () => {
       sourceSha256: 'sha',
       sourceBytes: 1,
       archivedAt: '2026-07-01T00:00:00.000Z',
+      sourceKind: 'file',
     };
     const escapingArchiveManifestPath = join(
       vaultPath,
@@ -912,6 +927,7 @@ describe('listVaultSessionManifests', () => {
       sourceSha256: 'sha',
       sourceBytes: 1,
       archivedAt: '2026-07-01T00:00:00.000Z',
+      sourceKind: 'file',
     });
 
     await listVaultSessionManifests(vaultPath);

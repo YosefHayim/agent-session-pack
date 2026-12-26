@@ -54,6 +54,7 @@ export const devinProvider: ProviderAdapter = {
           originalPath: databasePath,
           modifiedAt: databaseStats.mtime,
           sizeBytes: databaseStats.size,
+          sourceKind: 'file',
           status: 'live',
         },
       ];
@@ -75,6 +76,7 @@ export const devinProvider: ProviderAdapter = {
         createdAt: readDateFromTimestamp(storedSession.createdAt),
         modifiedAt: readDateFromTimestamp(storedSession.modifiedAt),
         sizeBytes,
+        sourceKind: 'file',
         status: 'live',
       };
     });

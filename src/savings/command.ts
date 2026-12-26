@@ -5,6 +5,7 @@ import { selectProviders } from '../providers/all.js';
 import type { ProviderAdapter } from '../providers/types.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { type LocalEvidenceReport, runLocalEvidence } from './evidence.js';
 import { createHumanEvidenceReport } from './report.js';
 
@@ -22,22 +23,19 @@ export async function runSavingsCommand(flags: {
 
   const { providers, isProviderUnknown } = selectProviders(flags.provider, flags.providers);
 
-  // An unknown provider still prints the empty report, then exits as wrong usage.
-  let exitCode: number = EXIT_CODES.success;
-
   if (isProviderUnknown) {
-    exitCode = EXIT_CODES.wrongUsage;
+    return { exitCode: EXIT_CODES.wrongUsage };
   }
 
   const report = await runEvidenceInTemporaryFolder(home, providers);
 
   if (flags.json == true) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    return { exitCode };
+    writeJsonReport(report);
+    return { exitCode: EXIT_CODES.success };
   }
 
   process.stdout.write(`${createHumanEvidenceReport(report)}\n`);
-  return { exitCode };
+  return { exitCode: EXIT_CODES.success };
 }
 
 // Session copies stay in a private (0700) folder outside the working tree and are removed after the check.

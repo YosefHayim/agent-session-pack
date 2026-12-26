@@ -1,11 +1,10 @@
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
 import { parseOptionalProvider } from '../providers/all.js';
-import { readSetupSettings } from '../setup/settings.js';
+import { pickVaultPath, readSetupSettings } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
-import { createDefaultVaultPath } from '../vault/paths.js';
 import { packColdSessionsOnClose } from './close-pack.js';
 import {
   DEFAULT_POLL_INTERVAL_MS,
@@ -48,7 +47,7 @@ export async function runWatchCommand(flags: WatchFlags): Promise<CommandExit> {
   }
 
   const setupSettings = await readSetupSettings(home);
-  const vaultPath = flags.vaultPath ?? setupSettings?.vaultPath ?? createDefaultVaultPath(home);
+  const vaultPath = flags.vaultPath ?? pickVaultPath(home, setupSettings);
   const compression = flags.compression ?? createZstdCompression();
   const isJsonRequested = flags.json == true;
   const progress: WatchProgress = {

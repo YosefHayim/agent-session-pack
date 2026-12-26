@@ -104,8 +104,10 @@ async function discoverExistingProviderSessions(
     const discoveredSessions = await provider.discover({ provider: provider.id, path: root });
 
     for (const session of discoveredSessions) {
-      const originKind = session.sourceKind ?? 'file';
-      const stubCondition = await findArchivedStubCondition(session.originalPath, originKind);
+      const stubCondition = await findArchivedStubCondition(
+        session.originalPath,
+        session.sourceKind,
+      );
 
       // A stub already points at an archive; packing it again would replace that archive with the stub.
       if (stubCondition == 'not-stub') {

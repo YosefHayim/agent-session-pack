@@ -118,7 +118,7 @@ async function discoverProviderSessions(
 
 // Packs and unpacks a copy of the session. The real session is only read.
 async function proveOnCopy(session: DiscoveredSession, fixtureFolder: string) {
-  const originKind = session.sourceKind ?? 'file';
+  const originKind = session.sourceKind;
   const fileName = basename(session.originalPath);
   const fixturePath = join(fixtureFolder, fileName);
   const restoredPath = join(fixtureFolder, `restored-${fileName}`);

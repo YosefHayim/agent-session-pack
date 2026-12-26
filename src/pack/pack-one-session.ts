@@ -100,7 +100,7 @@ function createSessionPaths(
   vaultPath: string,
   previousManifest: SessionManifest | null,
 ): SessionPaths {
-  const originKind = session.sourceKind ?? 'file';
+  const originKind = session.sourceKind;
   let archivePath = archivePathForSession(vaultPath, session, originKind);
 
   if (previousManifest != null) {

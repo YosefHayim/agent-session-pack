@@ -6,11 +6,13 @@ import type { SessionOriginKind } from '../providers/types.js';
 import { findOriginKind } from './origin.js';
 
 export async function readSha256File(path: string): Promise<string> {
-  try {
-    return await hashFile(path);
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
+  const fileHash = createHash('sha256');
+
+  for await (const chunk of createReadStream(path)) {
+    fileHash.update(chunk);
   }
+
+  return fileHash.digest('hex');
 }
 
 export async function readSha256FileStart(path: string, byteCount: number): Promise<string> {
@@ -20,13 +22,9 @@ export async function readSha256FileStart(path: string, byteCount: number): Prom
     return startHash.digest('hex');
   }
 
-  try {
-    // The end position is included, so the last byte is one before the count.
-    for await (const chunk of createReadStream(path, { end: byteCount - 1 })) {
-      startHash.update(chunk);
-    }
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
+  // The end position is included, so the last byte is one before the count.
+  for await (const chunk of createReadStream(path, { end: byteCount - 1 })) {
+    startHash.update(chunk);
   }
 
   return startHash.digest('hex');
@@ -45,12 +43,21 @@ export async function readSha256Path(
   return readSha256File(path);
 }
 
+// Saved manifests hold this hash, so the file order and the separators must never change.
 export async function readSha256Directory(path: string): Promise<string> {
-  try {
-    return await hashDirectoryTree(path);
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
+  const filePaths = await listFilesInNameOrder(path);
+  const treeHash = createHash('sha256');
+
+  for (const filePath of filePaths) {
+    const relativePath = relative(path, filePath).split(sep).join('/');
+    const fileDigest = await readSha256File(filePath);
+    treeHash.update(relativePath);
+    treeHash.update('\0');
+    treeHash.update(fileDigest);
+    treeHash.update('\n');
   }
+
+  return treeHash.digest('hex');
 }
 
 export function assertRestoredMatchesSource(checksums: {
@@ -63,23 +70,6 @@ export function assertRestoredMatchesSource(checksums: {
       `Archive verification failed for session ${checksums.sessionId}: source ${checksums.sourceSha256} does not match restored ${checksums.restoredSha256}`,
     );
   }
-}
-
-// Saved manifests hold this hash, so the file order and the separators must never change.
-async function hashDirectoryTree(root: string): Promise<string> {
-  const filePaths = await listFilesInNameOrder(root);
-  const treeHash = createHash('sha256');
-
-  for (const filePath of filePaths) {
-    const relativePath = relative(root, filePath).split(sep).join('/');
-    const fileDigest = await hashFile(filePath);
-    treeHash.update(relativePath);
-    treeHash.update('\0');
-    treeHash.update(fileDigest);
-    treeHash.update('\n');
-  }
-
-  return treeHash.digest('hex');
 }
 
 async function listFilesInNameOrder(directory: string): Promise<string[]> {
@@ -104,14 +94,4 @@ async function listFilesInNameOrder(directory: string): Promise<string[]> {
   }
 
   return filePaths;
-}
-
-async function hashFile(path: string): Promise<string> {
-  const fileHash = createHash('sha256');
-
-  for await (const chunk of createReadStream(path)) {
-    fileHash.update(chunk);
-  }
-
-  return fileHash.digest('hex');
 }

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runNamedCommand } from './cli/commands.js';
 import { runDoctorCommand } from './cli/doctor.js';
-import { createHumanAgentGuide, createStructuredAgentGuide, runGuideCommand } from './cli/guide.js';
+import { agentGuide, createHumanAgentGuide, runGuideCommand } from './cli/guide.js';
 import { createCommandUsage } from './cli/help.js';
 import { readCliInvocation, rewriteCommandFlagAliases } from './cli/invocation.js';
 import { canRunInteractiveCli, createMainMenuChoices, runInteractiveCli } from './cli/main-menu.js';
@@ -270,6 +270,7 @@ function createProvider(root: string): ProviderAdapter {
           originalPath: join(root, 'session.jsonl'),
           modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
           sizeBytes: 10_000,
+          sourceKind: 'file',
         },
       ]),
   };
@@ -575,6 +576,80 @@ describe('runNamedCommand', () => {
   });
 });
 
+describe('a mistyped agent name', () => {
+  const printedOnStdout: string[] = [];
+  const printedOnStderr: string[] = [];
+
+  beforeEach(async () => {
+    printedOnStdout.length = 0;
+    printedOnStderr.length = 0;
+    vi.stubEnv('HOME', await createWorkspace());
+
+    vi.spyOn(process.stdout, 'write').mockImplementation(function keepStdout(chunk) {
+      printedOnStdout.push(String(chunk));
+      return true;
+    });
+
+    vi.spyOn(process.stderr, 'write').mockImplementation(function keepStderr(chunk) {
+      printedOnStderr.push(String(chunk));
+      return true;
+    });
+
+    vi.spyOn(console, 'log').mockImplementation(function keepConsoleLine(message) {
+      printedOnStdout.push(String(message));
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    'scan --json',
+    'list --json',
+    'pack --dry-run --json',
+    'pack --apply',
+    'unpack --json',
+    'unpack --apply',
+    'restore late-fee --json',
+    'open late-fee --json',
+    'ensure-restored late-fee --json',
+    'savings --json',
+    'check',
+    'preflight --json',
+    'watch --json',
+    'maintain --apply',
+  ])('stops "%s" before it prints a report or asks to apply', async (commandLine) => {
+    const typedArguments = [...commandLine.split(' '), '--provider', 'codx'];
+    const cliRead = readCliInvocation(typedArguments);
+
+    if (cliRead.status != 'ok') {
+      throw new Error(`Could not read the command line: ${commandLine}`);
+    }
+
+    const commandExit = await runNamedCommand(cliRead.invocation);
+
+    expect(commandExit.exitCode).toBe(2);
+    expect(printedOnStderr.join('')).toBe('Unknown provider: codx\n');
+    expect(printedOnStdout.join('')).toBe('');
+  });
+
+  it('says that preflight needs an agent name when none is given', async function asksForAgentName() {
+    const cliRead = readCliInvocation(['preflight', '--json']);
+
+    if (cliRead.status != 'ok') {
+      throw new Error('Could not read the command line: preflight --json');
+    }
+
+    const commandExit = await runNamedCommand(cliRead.invocation);
+
+    expect(commandExit.exitCode).toBe(2);
+    expect(printedOnStderr.join('')).toContain('Missing provider.');
+    expect(printedOnStdout.join('')).toBe('');
+  });
+});
+
 describe('doctor command', () => {
   const writes: string[] = [];
 
@@ -686,15 +761,41 @@ describe('agent guide output', () => {
     expect(printout).toContain('Bare agent-session-pack is for human TTY setup.');
   });
 
+  it('names every command that changes files without --apply', function checkWarnings() {
+    const guide = JSON.parse(JSON.stringify(agentGuide));
+    const printout = createHumanAgentGuide();
+
+    const warnedCommands = guide.safety.changesFilesWithoutApply.map(
+      function readCommandName(warning: { command: string }) {
+        return warning.command;
+      },
+    );
+
+    expect(warnedCommands).toEqual([
+      'restore',
+      'open',
+      'ensure-restored',
+      'preflight',
+      'watch',
+      'lifecycle enable',
+      'lifecycle disable',
+      'init',
+    ]);
+
+    for (const commandName of warnedCommands) {
+      expect(printout).toContain(`- ${commandName}: `);
+    }
+  });
+
   it('formats a stable JSON guide for agents', () => {
-    const guide = JSON.parse(createStructuredAgentGuide());
+    const guide = JSON.parse(JSON.stringify(agentGuide));
 
     expect(guide).toMatchObject({
       name: 'agent-session-pack',
       mode: 'agent-guide',
       safety: {
         bareCommand: 'human-tty-only',
-        defaultMutation: 'none',
+        defaultMutation: 'restore-and-lifecycle-commands',
         machineOutput: '--json',
       },
     });

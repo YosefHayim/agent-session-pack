@@ -56,13 +56,9 @@ export async function writeArchivedStub(request: WriteArchivedStubRequest): Prom
     stubPath = join(request.originalPath, STUB_MARKER_FILE);
   }
 
-  try {
-    await mkdir(stubFolder, { recursive: true });
-    // The flag refuses to write over anything that appeared at the path after the original was removed.
-    await writeFile(stubPath, stubText, { encoding: 'utf8', flag: 'wx', mode: PRIVATE_FILE_MODE });
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
-  }
+  await mkdir(stubFolder, { recursive: true });
+  // The flag refuses to write over anything that appeared at the path after the original was removed.
+  await writeFile(stubPath, stubText, { encoding: 'utf8', flag: 'wx', mode: PRIVATE_FILE_MODE });
 }
 
 export async function findArchivedStubCondition(
@@ -154,16 +150,12 @@ export async function removeUntouchedStub(
   path: string,
   originKind: SessionOriginKind,
 ): Promise<void> {
-  try {
-    if (originKind == 'directory') {
-      await removeUntouchedDirectoryStub(path);
-      return;
-    }
-
-    await unlink(path);
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
+  if (originKind == 'directory') {
+    await removeUntouchedDirectoryStub(path);
+    return;
   }
+
+  await unlink(path);
 }
 
 async function removeUntouchedDirectoryStub(path: string): Promise<void> {
@@ -189,20 +181,16 @@ export async function moveOpenedStubAside(
 ): Promise<string> {
   const conflictCopyPath = createConflictCopyPath(path);
 
-  try {
-    if (originKind == 'directory') {
-      // The random part of the name means no folder is already there to be replaced.
-      await rename(path, conflictCopyPath);
-      await rm(join(conflictCopyPath, STUB_MARKER_FILE), { force: true });
-      return conflictCopyPath;
-    }
-
-    // A link never replaces a file, unlike rename.
-    await link(path, conflictCopyPath);
-    await unlink(path);
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
+  if (originKind == 'directory') {
+    // The random part of the name means no folder is already there to be replaced.
+    await rename(path, conflictCopyPath);
+    await rm(join(conflictCopyPath, STUB_MARKER_FILE), { force: true });
+    return conflictCopyPath;
   }
+
+  // A link never replaces a file, unlike rename.
+  await link(path, conflictCopyPath);
+  await unlink(path);
 
   return conflictCopyPath;
 }

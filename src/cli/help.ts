@@ -66,7 +66,7 @@ const COMMAND_HELP: Readonly<Record<CommandName, CommandHelp>> = {
     ],
   },
   open: {
-    description: 'Look up a session and auto-restore it from the vault when lifecycle is enabled.',
+    description: 'Look up a session and restore it if packed, even when lifecycle is off.',
     flags: [PROVIDER_FLAG_LINE, SESSION_LINE, JSON_FLAG_LINE],
   },
   lifecycle: {
@@ -87,8 +87,8 @@ const COMMAND_HELP: Readonly<Record<CommandName, CommandHelp>> = {
     flags: [PROVIDER_FLAG_LINE, JSON_FLAG_LINE],
   },
   init: {
-    description: 'Show default vault policy and dry-run setup.',
-    flags: ['--apply              Write config after review.', JSON_FLAG_LINE],
+    description: 'Show the vault policy. In a terminal, ask questions and save it.',
+    flags: ['--apply              Save the default config without questions.', JSON_FLAG_LINE],
   },
   maintain: {
     description:

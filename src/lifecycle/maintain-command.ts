@@ -2,11 +2,11 @@ import { checkColdAge, DEFAULT_COLD_AFTER } from '../pack/duration.js';
 import { packProviderSessions } from '../pack/pack-all-providers.js';
 import { createHumanPackReport } from '../pack/report.js';
 import { allProviders } from '../providers/all.js';
-import { isRestoreOnLaunchEnabled, readSetupSettings } from '../setup/settings.js';
+import { isRestoreOnLaunchEnabled, pickVaultPath, readSetupSettings } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
-import { createDefaultVaultPath } from '../vault/paths.js';
 
 interface MaintainFlags {
   readonly apply: boolean | undefined;
@@ -53,7 +53,7 @@ export async function runMaintainCommand(flags: MaintainFlags): Promise<CommandE
     return { exitCode: EXIT_CODES.wrongUsage };
   }
 
-  const vaultPath = flags.vaultPath ?? setupSettings?.vaultPath ?? createDefaultVaultPath(home);
+  const vaultPath = flags.vaultPath ?? pickVaultPath(home, setupSettings);
   const archiveProviders = allProviders.filter(function isArchiveProvider(provider) {
     return provider.mode == 'archive';
   });
@@ -70,14 +70,12 @@ export async function runMaintainCommand(flags: MaintainFlags): Promise<CommandE
   });
 
   if (flags.json == true) {
-    const maintainReport = {
+    writeJsonReport({
       command: 'maintain',
       lifecycleEnabled: true,
       olderThan,
       pack: packReport,
-    };
-
-    process.stdout.write(`${JSON.stringify(maintainReport, null, 2)}\n`);
+    });
     return { exitCode: EXIT_CODES.success };
   }
 

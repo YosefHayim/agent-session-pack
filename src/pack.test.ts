@@ -41,6 +41,7 @@ function createSession(
     originalPath: `/tmp/${provider}.jsonl`,
     modifiedAt: new Date(modifiedAt),
     sizeBytes,
+    sourceKind: 'file',
     status: 'live',
   };
 }
@@ -290,6 +291,7 @@ describe('human pack output', () => {
           originalPath: '/tmp/session.jsonl',
           modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
           sizeBytes: 1234,
+          sourceKind: 'file',
           status: 'live',
         },
       ],
@@ -316,6 +318,7 @@ describe('human pack output', () => {
           originalPath: '/tmp/session-older.jsonl',
           modifiedAt: new Date('2026-06-16T12:00:00.000Z'),
           sizeBytes: 100,
+          sourceKind: 'file',
           status: 'live',
         },
         {
@@ -326,6 +329,7 @@ describe('human pack output', () => {
           originalPath: '/tmp/session-recent.jsonl',
           modifiedAt: new Date('2026-07-01T12:00:00.000Z'),
           sizeBytes: 200,
+          sourceKind: 'file',
           status: 'live',
         },
         {
@@ -336,6 +340,7 @@ describe('human pack output', () => {
           originalPath: '/tmp/session-fresh.jsonl',
           modifiedAt: new Date('2026-07-06T11:00:00.000Z'),
           sizeBytes: 300,
+          sourceKind: 'file',
           status: 'live',
         },
       ],
@@ -560,7 +565,8 @@ describe('packCommand', () => {
     });
 
     expect(commandExit.exitCode).toBe(2);
-    expect(writes.join('')).toContain('Unknown provider: unknown-agent');
+    // writes holds both stdout and stderr, so this also proves that no report was printed.
+    expect(writes.join('')).toBe('Unknown provider: unknown-agent\n');
   });
 });
 

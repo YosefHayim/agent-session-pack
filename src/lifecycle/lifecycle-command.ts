@@ -2,12 +2,14 @@ import { DEFAULT_COLD_AFTER } from '../pack/duration.js';
 import {
   DEFAULT_PROVIDER_IDS,
   isRestoreOnLaunchEnabled,
+  pickVaultPath,
   readSetupSettings,
   type SetupSettings,
   writeSetupSettings,
 } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { createDefaultVaultPath } from '../vault/paths.js';
 import {
   createWrappersBinPath,
@@ -43,10 +45,9 @@ export async function runLifecycleCommand(flags: LifecycleFlags): Promise<Comman
   const isJsonRequested = flags.json == true;
 
   if (action == 'status') {
-    const vaultPath = existingSettings?.vaultPath ?? createDefaultVaultPath(home);
     const status = createLifecycleStatus({
       settings: existingSettings,
-      vaultPath,
+      vaultPath: pickVaultPath(home, existingSettings),
       action: undefined,
       maintainCommand: 'agent-session-pack maintain --dry-run --json',
     });
@@ -173,9 +174,7 @@ function writeLifecycleStatus(
   isJsonRequested: boolean,
 ): void {
   if (isJsonRequested) {
-    const report = { command: 'lifecycle', ...status };
-
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    writeJsonReport({ command: 'lifecycle', ...status });
     return;
   }
 

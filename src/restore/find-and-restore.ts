@@ -35,6 +35,10 @@ export interface EnsureRestoredReport {
   readonly conflictCopyPath?: string | null;
 }
 
+export function isSessionUsable(report: EnsureRestoredReport): boolean {
+  return report.status == 'restored' || report.status == 'already-present';
+}
+
 interface EnsureSessionRestoredRequest {
   readonly command: RestoreCommandName;
   readonly home: string;

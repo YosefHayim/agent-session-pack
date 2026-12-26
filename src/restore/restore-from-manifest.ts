@@ -106,7 +106,7 @@ function assertOriginalPathInProviderRoots(manifest: SessionManifest, home: stri
 
 async function restoreManifestInPlace(request: RestoreManifestRequest): Promise<ManifestRestore> {
   const { manifest } = request;
-  const originKind = manifest.sourceKind ?? 'file';
+  const originKind = manifest.sourceKind;
   const isOriginalPresent = await isPathPresent(manifest.originalPath);
 
   if (isOriginalPresent == false) {

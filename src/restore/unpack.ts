@@ -2,7 +2,7 @@ import type { ProviderAdapter, ProviderId } from '../providers/types.js';
 import { readStatPath } from '../shared/file-system.js';
 import type { CompressionAdapter } from '../vault/compression.js';
 import { listVaultSessionManifests, type SessionManifest } from '../vault/manifest.js';
-import { restoreManifest } from './manifest.js';
+import { restoreManifest } from './restore-from-manifest.js';
 
 interface UnpackCounts {
   readonly archivedSessions: number;

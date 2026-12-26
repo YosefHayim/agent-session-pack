@@ -4,12 +4,12 @@ import { findVaultPath, isRestoreOnLaunchEnabled, readSetupSettings } from '../s
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
-import type { SelectorMode } from './selector.js';
 import {
   type EnsureRestoredReport,
   ensureSessionRestored,
   type RestoreCommandName,
-} from './session.js';
+} from './find-and-restore.js';
+import type { SelectorMode } from './selector.js';
 
 interface SharedFlags {
   readonly json: boolean | undefined;

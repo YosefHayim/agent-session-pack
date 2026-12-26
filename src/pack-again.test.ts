@@ -2,9 +2,9 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { packProviderSessions } from './pack/sessions.js';
+import { packProviderSessions } from './pack/pack-all-providers.js';
 import type { DiscoveredSession } from './providers/types.js';
-import { restoreManifest } from './restore/manifest.js';
+import { restoreManifest } from './restore/restore-from-manifest.js';
 import {
   copyCompression,
   createArchiveProvider,

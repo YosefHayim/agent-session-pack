@@ -21,7 +21,7 @@ import { createWrapperScript, quoteForBash } from './lifecycle/wrapper-script.js
 import { createWrappersBinPath, installLifecycleWrappers } from './lifecycle/wrappers.js';
 import { allProviders } from './providers/all.js';
 import type { DiscoveredSession, ProviderAdapter } from './providers/types.js';
-import { ensureSessionRestored } from './restore/session.js';
+import { ensureSessionRestored } from './restore/find-and-restore.js';
 import {
   createSettingsPath,
   findChosenProviders,

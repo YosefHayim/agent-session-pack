@@ -1,5 +1,5 @@
 import { type ProviderId, readProviderId } from '../providers/types.js';
-import { type EnsureRestoredReport, ensureSessionRestored } from '../restore/session.js';
+import { type EnsureRestoredReport, ensureSessionRestored } from '../restore/find-and-restore.js';
 import { isRestoreOnLaunchEnabled, readSetupSettings } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';

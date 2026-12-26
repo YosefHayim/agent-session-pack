@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type SessionManifest, writeSessionManifest } from './archive.js';
+import { copyCompression, type SessionManifest, writeSessionManifest } from './archive.js';
+import { runPackCommand } from './pack.js';
 import { codexProvider, type DiscoveredSession, type ProviderAdapter } from './providers.js';
 import {
   createHumanEvidenceReport,
@@ -412,6 +413,31 @@ describe('list command', () => {
     expect(printout).toContain('2.0 KB');
     expect(printout).toContain('Add a late fee');
     expect(printout).toContain('/sessions/late-fee.jsonl');
+  });
+
+  it('marks a session as packed while only its small stub is in place', async () => {
+    const home = await createWorkspaceCommand();
+    const session = await writeCodexSession(home);
+    await utimes(session.path, new Date('2026-06-01'), new Date('2026-06-01'));
+    await runPackCommand({
+      allProviders: true,
+      apply: true,
+      compression: copyCompression,
+      confirmed: true,
+      dryRun: undefined,
+      home,
+      json: true,
+      olderThan: '7d',
+      provider: undefined,
+      yes: true,
+    });
+    stdoutWrites.length = 0;
+
+    await runListCommand({ home, json: true });
+
+    expect(JSON.parse(stdoutWrites.join('')).sessions).toMatchObject([
+      { originalPath: session.path, status: 'packed' },
+    ]);
   });
 
   it('marks a session as restored once its full file is back', async () => {

@@ -8,7 +8,7 @@ import {
   describeBytes,
   describeOptionalBytes,
   describeOptionalPercent,
-  findArchivedStubCondition,
+  findVaultSessionStatus,
   HOME_NOT_SET_CANCEL_MESSAGE,
   isPathPresent,
   listVaultSessionManifests,
@@ -18,6 +18,7 @@ import {
   requireHome,
   type SessionManifest,
   sumSessionBytes,
+  type VaultSessionStatus,
   writeVerifiedArchive,
 } from './archive.js';
 import { DEFAULT_COLD_AFTER_MS } from './pack.js';
@@ -472,25 +473,7 @@ export async function runListCommand(flags: ListFlags): Promise<CommandExit> {
 }
 
 interface VaultSession extends SessionManifest {
-  readonly status: 'packed' | 'restored';
-}
-
-// Restoring keeps the archive, so the vault alone can't tell whether a session is still packed.
-async function findVaultSessionStatus(manifest: SessionManifest): Promise<VaultSession['status']> {
-  const isOriginalPresent = await isPathPresent(manifest.originalPath);
-
-  if (!isOriginalPresent) {
-    return 'packed';
-  }
-
-  const originKind = manifest.sourceKind ?? 'file';
-  const stubCondition = await findArchivedStubCondition(manifest.originalPath, originKind);
-
-  if (stubCondition == 'not-stub') {
-    return 'restored';
-  }
-
-  return 'packed';
+  readonly status: VaultSessionStatus;
 }
 
 function createVaultSessionLine(vaultSession: VaultSession): string {

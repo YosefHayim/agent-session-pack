@@ -192,6 +192,16 @@ describe('init command', () => {
     expect(writes.join('')).toContain(`Saved the default settings to ${createSettingsPath(home)}.`);
   });
 
+  it('saves the default settings with --apply in a terminal without asking questions', async () => {
+    const home = await createWorkspace();
+    Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true });
+    Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true });
+
+    await runInitCommand({ apply: true, home });
+
+    await expect(readSetupSettings(home)).resolves.toMatchObject({ coldAfter: '7d' });
+  });
+
   it('never replaces settings that already exist', async () => {
     const home = await createWorkspace();
     const savedSettings = {

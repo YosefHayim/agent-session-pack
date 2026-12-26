@@ -1015,6 +1015,29 @@ describe('unpackCommand', () => {
 
     expect(writes.join('')).toContain(`Packed sessions still in ${defaultVaultPath}: 1.`);
   });
+
+  it('stops pointing at the default folder once its sessions are restored', async () => {
+    const home = await createWorkspaceUnpackCommand();
+    const unpackFlags = {
+      allProviders: true,
+      apply: true,
+      compression: copyCompression,
+      confirmed: true,
+      home,
+      json: undefined,
+      provider: undefined,
+      yes: true,
+    };
+    await createColdCodexSession(home);
+    await runPackCommand({ ...unpackFlags, dryRun: undefined, olderThan: '7d' });
+    await runUnpackCommand(unpackFlags);
+    await saveVaultPath(home, join(home, 'external-drive', 'vault'));
+    writes.length = 0;
+
+    await runUnpackCommand(unpackFlags);
+
+    expect(writes.join('')).not.toContain('Packed sessions still in');
+  });
 });
 
 async function saveVaultPath(home: string, vaultPath: string): Promise<void> {

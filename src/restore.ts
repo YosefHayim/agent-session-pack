@@ -9,6 +9,7 @@ import {
   describeTouched,
   ensureParentDirectory,
   findArchivedStubCondition,
+  findVaultSessionStatus,
   isPathInsideOrSame,
   isPathPresent,
   listVaultSessionManifests,
@@ -1319,15 +1320,23 @@ async function warnAboutSessionsInDefaultVault(home: string, vaultPath: string):
     return;
   }
 
-  const sessionsInDefaultVault = await listVaultSessionManifests(defaultVaultPath);
+  const stillPackedSessions: SessionManifest[] = [];
 
-  if (sessionsInDefaultVault.length == 0) {
+  for (const manifest of await listVaultSessionManifests(defaultVaultPath)) {
+    const status = await findVaultSessionStatus(manifest);
+
+    if (status == 'packed') {
+      stillPackedSessions.push(manifest);
+    }
+  }
+
+  if (stillPackedSessions.length == 0) {
     return;
   }
 
   process.stderr.write(
     [
-      `Packed sessions still in ${defaultVaultPath}: ${sessionsInDefaultVault.length}.`,
+      `Packed sessions still in ${defaultVaultPath}: ${stillPackedSessions.length}.`,
       `To restore them, set vaultPath to that folder in ${createSettingsPath(home)} and run unpack again.`,
       '',
     ].join('\n'),

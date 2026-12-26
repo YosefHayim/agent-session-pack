@@ -918,6 +918,28 @@ export async function listVaultSessionManifests(
   return manifests;
 }
 
+export type VaultSessionStatus = 'packed' | 'restored';
+
+// Restoring keeps the archive, so the vault alone can't tell whether a session is still packed.
+export async function findVaultSessionStatus(
+  manifest: SessionManifest,
+): Promise<VaultSessionStatus> {
+  const isOriginalPresent = await isPathPresent(manifest.originalPath);
+
+  if (!isOriginalPresent) {
+    return 'packed';
+  }
+
+  const originKind = manifest.sourceKind ?? 'file';
+  const stubCondition = await findArchivedStubCondition(manifest.originalPath, originKind);
+
+  if (stubCondition == 'not-stub') {
+    return 'restored';
+  }
+
+  return 'packed';
+}
+
 // A manifest decides which file a restore writes, so its paths must point where pack put them.
 function assertManifestPathsSafe(vaultPath: string, manifest: SessionManifest): void {
   const isArchiveInsideVault = isPathInsideOrSame(

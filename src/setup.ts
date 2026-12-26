@@ -397,21 +397,25 @@ async function saveDefaultSettingsOnce(home: string): Promise<SettingsStatus> {
 }
 
 export async function runInitCommand(flags: InitFlags): Promise<CommandExit> {
-  if (flags.json != true && isTerminalSession()) {
+  if (flags.apply == true) {
+    return applyDefaultSettings(flags);
+  }
+
+  if (flags.json == true) {
+    writeStructuredInit({ apply: false });
+    return { exitCode: 0 };
+  }
+
+  if (isTerminalSession()) {
     await runFirstSetup();
     return { exitCode: 0 };
   }
 
-  if (flags.apply != true) {
-    if (flags.json == true) {
-      writeStructuredInit({ apply: false });
-      return { exitCode: 0 };
-    }
+  writeHumanInit(['Dry run only. Re-run with --apply to write config.', 'No files changed.']);
+  return { exitCode: 0 };
+}
 
-    writeHumanInit(['Dry run only. Re-run with --apply to write config.', 'No files changed.']);
-    return { exitCode: 0 };
-  }
-
+async function applyDefaultSettings(flags: InitFlags): Promise<CommandExit> {
   const home = requireHome(flags.home);
 
   if (home == null) {

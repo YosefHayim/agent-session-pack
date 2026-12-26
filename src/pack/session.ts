@@ -8,13 +8,20 @@ import {
 } from '../vault/archive-writer.js';
 import type { CompressionAdapter } from '../vault/compression.js';
 import { readSha256Path } from '../vault/hash.js';
-import { writeSessionManifest } from '../vault/manifest.js';
+import {
+  readVaultSessionManifest,
+  replaceSessionManifest,
+  type SessionManifest,
+  writeSessionManifest,
+} from '../vault/manifest.js';
 import {
   archivePathForSession,
+  createReplacementArchivePath,
   createSessionManifestPath,
   createSessionVerificationPath,
 } from '../vault/paths.js';
 import { writeArchivedStub } from '../vault/stub.js';
+import { findPackAgainProblem, removeReplacedArchive } from './previous-pack.js';
 
 interface PackSessionRequest {
   readonly session: DiscoveredSession;
@@ -30,16 +37,24 @@ interface SessionPaths {
   readonly manifestPath: string;
   readonly holdingPath: string;
   readonly originKind: SessionOriginKind;
+  // Set when the session was packed before. Its archive is replaced by the new one.
+  readonly previousManifest: SessionManifest | null;
 }
 
 export type SessionPacking =
   | { readonly status: 'packed'; readonly archiveBytes: number; readonly sourceBytes: number }
   | { readonly status: 'skipped'; readonly reason: string };
 
-// Each step either finishes the pack or puts the session back the way it was, so a failure
-// never leaves an archive without a manifest or a session without its data.
+// Each step either finishes the pack or tries to put the session back the way it was. The session
+// is removed only when the manifest and its proven archive are in place, so a failure or a crash
+// can leave a spare copy behind, but never a session without its data.
 export async function packSession(request: PackSessionRequest): Promise<SessionPacking> {
-  const paths = createSessionPaths(request.session, request.vaultPath);
+  const { session, vaultPath } = request;
+  const previousManifest = await readVaultSessionManifest(
+    vaultPath,
+    createSessionManifestPath(vaultPath, session),
+  );
+  const paths = createSessionPaths(session, vaultPath, previousManifest);
   const skipReason = await findPackSkipReason(paths);
 
   if (skipReason != null) {
@@ -69,6 +84,10 @@ export async function packSession(request: PackSessionRequest): Promise<SessionP
   await writeStubForHeldSession(request.session, paths);
   await removePath(paths.holdingPath);
 
+  if (previousManifest != null) {
+    await removeReplacedArchive(previousManifest, session);
+  }
+
   return {
     status: 'packed',
     archiveBytes: archived.archiveBytes,
@@ -76,26 +95,43 @@ export async function packSession(request: PackSessionRequest): Promise<SessionP
   };
 }
 
-function createSessionPaths(session: DiscoveredSession, vaultPath: string): SessionPaths {
+function createSessionPaths(
+  session: DiscoveredSession,
+  vaultPath: string,
+  previousManifest: SessionManifest | null,
+): SessionPaths {
   const originKind = session.sourceKind ?? 'file';
+  let archivePath = archivePathForSession(vaultPath, session, originKind);
+
+  if (previousManifest != null) {
+    archivePath = createReplacementArchivePath(vaultPath, session, originKind);
+  }
 
   return {
     originalPath: session.originalPath,
-    archivePath: archivePathForSession(vaultPath, session, originKind),
+    archivePath,
     restoredPath: createSessionVerificationPath(vaultPath, session, originKind),
     manifestPath: createSessionManifestPath(vaultPath, session),
     // A random name, so a copy kept here after a failed run is never replaced by a later run.
     holdingPath: `${session.originalPath}.asp-packing-${randomUUID()}`,
     originKind,
+    previousManifest,
   };
 }
 
 async function findPackSkipReason(paths: SessionPaths): Promise<string | null> {
-  const hasManifest = await isPathPresent(paths.manifestPath);
   const hasArchive = await isPathPresent(paths.archivePath);
 
-  if (hasManifest || hasArchive) {
+  if (hasArchive) {
     return 'already archived in the vault';
+  }
+
+  if (paths.previousManifest != null) {
+    const packAgainProblem = await findPackAgainProblem(paths.previousManifest, paths.originKind);
+
+    if (packAgainProblem != null) {
+      return packAgainProblem;
+    }
   }
 
   // Following a link could pack, and then delete, files outside the provider store.
@@ -135,20 +171,26 @@ async function writeManifestForHeldSession(
   paths: SessionPaths,
   archived: Awaited<ReturnType<typeof writeVerifiedArchive>>,
 ): Promise<void> {
+  const manifest: SessionManifest = {
+    sessionId: request.session.id,
+    provider: request.session.provider,
+    title: request.session.title,
+    slug: request.session.slug,
+    originalPath: paths.originalPath,
+    archivePath: paths.archivePath,
+    sourceSha256: archived.sourceSha256,
+    sourceBytes: archived.sourceBytes,
+    archiveBytes: archived.archiveBytes,
+    archivedAt: request.now.toISOString(),
+    sourceKind: paths.originKind,
+  };
+
   try {
-    await writeSessionManifest(paths.manifestPath, {
-      sessionId: request.session.id,
-      provider: request.session.provider,
-      title: request.session.title,
-      slug: request.session.slug,
-      originalPath: paths.originalPath,
-      archivePath: paths.archivePath,
-      sourceSha256: archived.sourceSha256,
-      sourceBytes: archived.sourceBytes,
-      archiveBytes: archived.archiveBytes,
-      archivedAt: request.now.toISOString(),
-      sourceKind: paths.originKind,
-    });
+    if (paths.previousManifest == null) {
+      await writeSessionManifest(paths.manifestPath, manifest);
+    } else {
+      await replaceSessionManifest(paths.manifestPath, manifest);
+    }
   } catch (error) {
     await returnHeldSession(paths.holdingPath, paths.originalPath, paths.originKind);
     await removePath(paths.archivePath);
@@ -172,7 +214,13 @@ async function writeStubForHeldSession(
     // Something new is at the session path, or the stub could not be written. Undo the pack.
     // The session goes back first; if that fails, the manifest and archive stay as a second copy.
     await returnHeldSession(paths.holdingPath, paths.originalPath, paths.originKind);
-    await removePath(paths.manifestPath);
+
+    if (paths.previousManifest == null) {
+      await removePath(paths.manifestPath);
+    } else {
+      await replaceSessionManifest(paths.manifestPath, paths.previousManifest);
+    }
+
     await removePath(paths.archivePath);
     throw error;
   }

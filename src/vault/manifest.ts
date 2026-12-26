@@ -1,4 +1,4 @@
-import { link, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
 import type { ProviderId, SessionOriginKind } from '../providers/types.js';
 import {
@@ -25,15 +25,35 @@ export interface SessionManifest {
   readonly archiveBytes?: number;
   readonly archivedAt: string;
   readonly sourceKind?: SessionOriginKind;
+  // Set when the session was put back from this archive, so the live session continues it.
+  readonly restoredAt?: string;
 }
 
 export type VaultSessionStatus = 'packed' | 'restored';
 
 const warnedManifestPaths = new Set<string>();
 
-// The manifest is written to a staging file and then linked into place. A link never replaces an
-// existing manifest, and a reader never sees a half-written one.
+// A link never replaces an existing manifest.
 export async function writeSessionManifest(path: string, manifest: SessionManifest): Promise<void> {
+  await placeSessionManifest({ path, manifest, place: link });
+}
+
+// A rename swaps the old manifest for the new one in a single step.
+export async function replaceSessionManifest(
+  path: string,
+  manifest: SessionManifest,
+): Promise<void> {
+  await placeSessionManifest({ path, manifest, place: rename });
+}
+
+// The manifest is written to a staging file and then put in place, so a reader never sees a
+// half-written one.
+async function placeSessionManifest(request: {
+  readonly path: string;
+  readonly manifest: SessionManifest;
+  readonly place: (stagingPath: string, path: string) => Promise<void>;
+}): Promise<void> {
+  const { path, manifest, place } = request;
   const stagingPath = `${path}.${process.pid}.staging`;
 
   try {
@@ -42,12 +62,29 @@ export async function writeSessionManifest(path: string, manifest: SessionManife
       flag: 'wx',
       mode: PRIVATE_FILE_MODE,
     });
-    await link(stagingPath, path);
+    await place(stagingPath, path);
   } catch (error) {
     throw new Error(`Could not write session manifest ${path}`, { cause: error });
   } finally {
     await rm(stagingPath, { force: true });
   }
+}
+
+// Returns null when the vault has no manifest at this path.
+export async function readVaultSessionManifest(
+  vaultPath: string,
+  manifestPath: string,
+): Promise<SessionManifest | null> {
+  const hasManifest = await isPathPresent(manifestPath);
+
+  if (hasManifest == false) {
+    return null;
+  }
+
+  const manifest = await readSessionManifest(manifestPath);
+  assertManifestPathsSafe(vaultPath, manifest);
+
+  return manifest;
 }
 
 export async function readSessionManifest(path: string): Promise<SessionManifest> {

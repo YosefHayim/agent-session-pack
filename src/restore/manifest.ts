@@ -11,8 +11,12 @@ import type { CompressionAdapter } from '../vault/compression.js';
 import { restoreDirectoryArchive } from '../vault/directory-archive.js';
 import { readSha256File, readSha256Path } from '../vault/hash.js';
 import { withVaultLock } from '../vault/lock.js';
-import type { SessionManifest } from '../vault/manifest.js';
-import { restorePathForManifest } from '../vault/paths.js';
+import {
+  readVaultSessionManifest,
+  replaceSessionManifest,
+  type SessionManifest,
+} from '../vault/manifest.js';
+import { createSessionManifestPath, restorePathForManifest } from '../vault/paths.js';
 import {
   findArchivedStubCondition,
   moveOpenedStubAside,
@@ -34,11 +38,44 @@ export interface ManifestRestore {
 }
 
 export async function restoreManifest(request: RestoreManifestRequest): Promise<ManifestRestore> {
-  assertOriginalPathInProviderRoots(request.manifest, request.home);
+  const { home, manifest, vaultPath } = request;
+  assertOriginalPathInProviderRoots(manifest, home);
 
-  return withVaultLock(request.vaultPath, function restoreLockedManifest() {
-    return restoreManifestInPlace(request);
+  const manifestPath = createSessionManifestPath(vaultPath, {
+    id: manifest.sessionId,
+    originalPath: manifest.originalPath,
+    provider: manifest.provider,
   });
+
+  return withVaultLock(vaultPath, async function restoreLockedManifest() {
+    // Another run may have packed the session again since this manifest was read.
+    const savedManifest = await readVaultSessionManifest(vaultPath, manifestPath);
+
+    if (savedManifest == null) {
+      return restoreManifestInPlace(request);
+    }
+
+    assertOriginalPathInProviderRoots(savedManifest, home);
+
+    const manifestRestore = await restoreManifestInPlace({ ...request, manifest: savedManifest });
+
+    if (manifestRestore.status != 'conflict') {
+      await saveRestoreTime(manifestPath, savedManifest);
+    }
+
+    return manifestRestore;
+  });
+}
+
+async function saveRestoreTime(manifestPath: string, manifest: SessionManifest): Promise<void> {
+  try {
+    await replaceSessionManifest(manifestPath, {
+      ...manifest,
+      restoredAt: new Date().toISOString(),
+    });
+  } catch {
+    // The session is back in place. Without this time, the next pack compares the bytes instead.
+  }
 }
 
 // A manifest is a file on disk that anyone with write access to the vault could edit, so its

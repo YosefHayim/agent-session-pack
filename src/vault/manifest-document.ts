@@ -36,7 +36,13 @@ export function parseSessionManifest(parsed: unknown): SessionManifest {
     sourceKind = readOriginKind(fields.sourceKind);
   }
 
-  return { ...requiredFields, archiveBytes, sourceKind };
+  let restoredAt: string | undefined;
+
+  if (Object.hasOwn(fields, 'restoredAt')) {
+    restoredAt = readRequiredText(fields, 'restoredAt');
+  }
+
+  return { ...requiredFields, archiveBytes, sourceKind, restoredAt };
 }
 
 function readRequiredText(fields: Record<string, unknown>, fieldName: string): string {

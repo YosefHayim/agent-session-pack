@@ -13,6 +13,25 @@ export async function readSha256File(path: string): Promise<string> {
   }
 }
 
+export async function readSha256FileStart(path: string, byteCount: number): Promise<string> {
+  const startHash = createHash('sha256');
+
+  if (byteCount == 0) {
+    return startHash.digest('hex');
+  }
+
+  try {
+    // The end position is included, so the last byte is one before the count.
+    for await (const chunk of createReadStream(path, { end: byteCount - 1 })) {
+      startHash.update(chunk);
+    }
+  } catch (error) {
+    throw new Error(String(error), { cause: error });
+  }
+
+  return startHash.digest('hex');
+}
+
 export async function readSha256Path(
   path: string,
   originKind?: SessionOriginKind,

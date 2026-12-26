@@ -565,7 +565,8 @@ describe('packCommand', () => {
     });
 
     expect(commandExit.exitCode).toBe(2);
-    expect(writes.join('')).toContain('Unknown provider: unknown-agent');
+    // writes holds both stdout and stderr, so this also proves that no report was printed.
+    expect(writes.join('')).toBe('Unknown provider: unknown-agent\n');
   });
 });
 

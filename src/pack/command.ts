@@ -4,6 +4,7 @@ import { scanStores } from '../scan/stores.js';
 import { findVaultPath } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
 import { checkColdAge, DEFAULT_COLD_AFTER } from './duration.js';
 import { createPackPlan } from './plan.js';
@@ -48,6 +49,12 @@ export async function runPackCommand(flags: PackFlags): Promise<CommandExit> {
     return { exitCode: EXIT_CODES.failed };
   }
 
+  const { providers, isProviderUnknown } = selectProviders(flags.provider, flags.providers);
+
+  if (isProviderUnknown) {
+    return { exitCode: EXIT_CODES.wrongUsage };
+  }
+
   if (flags.apply == true && flags.confirmed != true) {
     process.stderr.write('Cancelled. Re-run with --apply and confirm with y to pack sessions.\n\n');
     return { exitCode: EXIT_CODES.wrongUsage };
@@ -66,7 +73,6 @@ export async function runPackCommand(flags: PackFlags): Promise<CommandExit> {
     return { exitCode: EXIT_CODES.wrongUsage };
   }
 
-  const { providers, isProviderUnknown } = selectProviders(flags.provider, flags.providers);
   const packRun = {
     flags,
     home,
@@ -79,10 +85,6 @@ export async function runPackCommand(flags: PackFlags): Promise<CommandExit> {
     await packAndPrintReport(packRun);
   } else {
     await scanAndPrintPlan(packRun);
-  }
-
-  if (isProviderUnknown) {
-    return { exitCode: EXIT_CODES.wrongUsage };
   }
 
   return { exitCode: EXIT_CODES.success };
@@ -102,7 +104,7 @@ async function packAndPrintReport(packRun: CheckedPackRun): Promise<void> {
   });
 
   if (flags.json == true) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    writeJsonReport(report);
     return;
   }
 
@@ -123,7 +125,7 @@ async function scanAndPrintPlan(packRun: CheckedPackRun): Promise<void> {
   });
 
   if (flags.json == true) {
-    process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
+    writeJsonReport(plan);
     return;
   }
 

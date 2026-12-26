@@ -57,9 +57,5 @@ export function createZstdCompression(): CompressionAdapter {
 }
 
 async function runZstd(argumentList: string[]): Promise<void> {
-  try {
-    await execFileAsync('zstd', argumentList, { timeout: ARCHIVE_TOOL_TIMEOUT_MS });
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
-  }
+  await execFileAsync('zstd', argumentList, { timeout: ARCHIVE_TOOL_TIMEOUT_MS });
 }

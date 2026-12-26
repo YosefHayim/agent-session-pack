@@ -19,42 +19,33 @@ export async function installLifecycleWrappers(
 ): Promise<string> {
   const binPath = createWrappersBinPath(request.vaultPath);
 
-  try {
-    await mkdir(binPath, { recursive: true });
+  await mkdir(binPath, { recursive: true });
 
-    for (const provider of WRAPPER_PROVIDERS) {
-      const wrapperPath = join(binPath, provider);
-      const script = createWrapperScript({
-        provider,
-        cliEntrypoint: request.cliEntrypoint,
-        binPath,
-        nodePath: process.execPath,
-      });
+  for (const provider of WRAPPER_PROVIDERS) {
+    const wrapperPath = join(binPath, provider);
+    const script = createWrapperScript({
+      provider,
+      cliEntrypoint: request.cliEntrypoint,
+      binPath,
+      nodePath: process.execPath,
+    });
 
-      await writeFile(wrapperPath, script, { encoding: 'utf8' });
-      await chmod(wrapperPath, 0o755);
-    }
-
-    return binPath;
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
+    await writeFile(wrapperPath, script, { encoding: 'utf8' });
+    await chmod(wrapperPath, 0o755);
   }
+
+  return binPath;
 }
 
 export async function uninstallLifecycleWrappers(vaultPath: string): Promise<void> {
   const binPath = createWrappersBinPath(vaultPath);
+  const fileNames = await listBinFileNames(binPath);
 
-  try {
-    const fileNames = await listBinFileNames(binPath);
-
-    for (const fileName of fileNames) {
-      // Only our own wrappers are removed; anything else in the folder stays.
-      if (WRAPPER_PROVIDERS.includes(fileName)) {
-        await rm(join(binPath, fileName), { force: true });
-      }
+  for (const fileName of fileNames) {
+    // Only our own wrappers are removed; anything else in the folder stays.
+    if (WRAPPER_PROVIDERS.includes(fileName)) {
+      await rm(join(binPath, fileName), { force: true });
     }
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
   }
 }
 

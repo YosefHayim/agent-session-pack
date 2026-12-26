@@ -37,13 +37,7 @@ export function createSettingsPath(home: string): string {
 
 export async function readSetupSettings(home: string): Promise<SetupSettings | null> {
   const settingsPath = createSettingsPath(home);
-  let settingsText: string | null;
-
-  try {
-    settingsText = await readSettingsText(settingsPath);
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
-  }
+  const settingsText = await readSettingsText(settingsPath);
 
   if (settingsText == null) {
     return null;
@@ -100,8 +94,6 @@ export async function writeSetupSettings(request: SettingsToWrite): Promise<void
       mode: PRIVATE_FILE_MODE,
     });
     await rename(stagingPath, settingsPath);
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
   } finally {
     await rm(stagingPath, { force: true });
   }
@@ -115,6 +107,6 @@ async function readSettingsText(settingsPath: string): Promise<string | null> {
       return null;
     }
 
-    throw new Error(String(error), { cause: error });
+    throw error;
   }
 }

@@ -4,6 +4,7 @@ import { findVaultPath } from '../setup/settings.js';
 import { describeBytes } from '../shared/byte-text.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { createTitlePreview, removeTerminalControlCharacters } from '../shared/report-text.js';
 import {
   findVaultSessionStatus,
@@ -37,8 +38,7 @@ export async function runListCommand(flags: {
   const vaultSessions = await listVaultSessions(vaultPath, providers);
 
   if (flags.json == true) {
-    const listReport = { command: 'list', vaultPath, sessions: vaultSessions };
-    process.stdout.write(`${JSON.stringify(listReport, null, 2)}\n`);
+    writeJsonReport({ command: 'list', vaultPath, sessions: vaultSessions });
     return { exitCode: EXIT_CODES.success };
   }
 

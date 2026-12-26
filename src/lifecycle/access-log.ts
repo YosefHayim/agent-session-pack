@@ -34,12 +34,8 @@ export async function saveSessionAccess(request: SaveSessionAccessRequest): Prom
     accessedAt: request.accessedAt.toISOString(),
   };
 
-  try {
-    await mkdir(request.vaultPath, { recursive: true });
-    await appendFile(accessLogPath, `${JSON.stringify(accessEvent)}\n`);
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
-  }
+  await mkdir(request.vaultPath, { recursive: true });
+  await appendFile(accessLogPath, `${JSON.stringify(accessEvent)}\n`);
 }
 
 export function isSessionAccessedSince(request: SessionAccessedSinceRequest): boolean {

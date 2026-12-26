@@ -8,6 +8,7 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -363,6 +364,18 @@ describe('archiveWriter', () => {
     const missingPath = join(workspace, 'already-gone.jsonl');
 
     await expect(removeOriginalSession(missingPath)).rejects.toThrow(missingPath);
+  });
+
+  it('never removes a session path that has turned into a link', async function keepsLinkedSession() {
+    const workspace = await createWorkspaceWriter();
+    const linkedFilePath = join(workspace, 'someone-elses-file.jsonl');
+    const sessionPath = join(workspace, 'session.jsonl');
+    await writeFile(linkedFilePath, 'keep me');
+    await symlink(linkedFilePath, sessionPath);
+
+    await expect(removeOriginalSession(sessionPath)).rejects.toThrow('it is now a symbolic link');
+
+    await expect(readFile(sessionPath, 'utf8')).resolves.toBe('keep me');
   });
 
   it('restores a directory archive to the original path after hash verification', async () => {

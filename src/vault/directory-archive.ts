@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process';
-import type { Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -123,7 +122,7 @@ async function extractCheckedTarArchive(request: {
     throw new Error(`Tar archive ${tarPath} contains a symbolic link.`);
   }
 
-  const extractedDirents = await readExtractedDirents(extractRoot);
+  const extractedDirents = await readdir(extractRoot, { withFileTypes: true });
   const [onlyChild] = extractedDirents;
 
   if (extractedDirents.length != 1 || onlyChild == null) {
@@ -186,22 +185,10 @@ async function runTar(
   argumentList: string[],
   maxOutputBytes = DEFAULT_TAR_OUTPUT_MAX_BYTES,
 ): Promise<string> {
-  try {
-    const finishedTar = await execFileAsync('tar', argumentList, {
-      timeout: ARCHIVE_TOOL_TIMEOUT_MS,
-      maxBuffer: maxOutputBytes,
-    });
+  const finishedTar = await execFileAsync('tar', argumentList, {
+    timeout: ARCHIVE_TOOL_TIMEOUT_MS,
+    maxBuffer: maxOutputBytes,
+  });
 
-    return finishedTar.stdout;
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
-  }
-}
-
-async function readExtractedDirents(extractRoot: string): Promise<Dirent[]> {
-  try {
-    return await readdir(extractRoot, { withFileTypes: true });
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
-  }
+  return finishedTar.stdout;
 }

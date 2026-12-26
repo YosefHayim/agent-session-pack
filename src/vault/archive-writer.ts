@@ -1,10 +1,9 @@
-import { chmod, link, lstat, rename, rm, unlink } from 'node:fs/promises';
+import { chmod, link, lstat, rename, rm, stat, unlink } from 'node:fs/promises';
 import type { SessionOriginKind } from '../providers/types.js';
 import {
   ensureDirectory,
   ensureParentDirectory,
   PRIVATE_FILE_MODE,
-  readStatPath,
   removePath,
 } from '../shared/file-system.js';
 import type { CompressionAdapter } from './compression.js';
@@ -43,7 +42,7 @@ export async function writeVerifiedArchive(request: ArchiveWriteRequest) {
 
   assertRestoredMatchesSource({ sessionId: request.sessionId, sourceSha256, restoredSha256 });
 
-  const archiveStat = await readStatPath(request.archivePath);
+  const archiveStat = await stat(request.archivePath);
 
   // The original goes only after the archive has proven it gives back the same bytes.
   if (request.apply) {
@@ -66,7 +65,7 @@ async function roundTripFile(request: ArchiveWriteRequest): Promise<RoundTrip> {
   await ensureParentDirectory(request.archivePath);
   await ensureParentDirectory(request.restoredPath);
 
-  const originStat = await readStatPath(request.sessionPath);
+  const originStat = await stat(request.sessionPath);
   const sourceSha256 = await readSha256File(request.sessionPath);
 
   await request.compression.compress({
@@ -119,22 +118,18 @@ async function roundTripDirectory(request: ArchiveWriteRequest): Promise<RoundTr
 }
 
 export async function removeOriginalSession(path: string): Promise<void> {
-  try {
-    // lstat looks at the link itself, so a session path swapped for a link after it was hashed
-    // is refused instead of followed.
-    const pathStat = await lstat(path);
+  // lstat looks at the link itself, so a session path swapped for a link after it was hashed
+  // is refused instead of followed.
+  const pathStat = await lstat(path);
 
-    if (pathStat.isSymbolicLink()) {
-      throw new Error(`Refusing to remove ${path}: it is now a symbolic link.`);
-    }
-
-    await rm(path, {
-      force: false,
-      recursive: pathStat.isDirectory(),
-    });
-  } catch (error) {
-    throw new Error(String(error), { cause: error });
+  if (pathStat.isSymbolicLink()) {
+    throw new Error(`Refusing to remove ${path}: it is now a symbolic link.`);
   }
+
+  await rm(path, {
+    force: false,
+    recursive: pathStat.isDirectory(),
+  });
 }
 
 // Moves the session aside before it is checked one last time. A provider that opens the session

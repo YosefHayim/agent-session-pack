@@ -8,6 +8,7 @@ import type { ProviderAdapter } from '../providers/types.js';
 import { createSettingsPath, findVaultPath } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
 import { findVaultSessionStatus, listVaultSessionManifests } from '../vault/manifest.js';
 import { createDefaultVaultPath } from '../vault/paths.js';
@@ -34,6 +35,12 @@ export async function runUnpackCommand(flags: UnpackFlags): Promise<CommandExit>
     return { exitCode: EXIT_CODES.failed };
   }
 
+  const { providers, isProviderUnknown } = selectProviders(flags.provider, flags.providers);
+
+  if (isProviderUnknown) {
+    return { exitCode: EXIT_CODES.wrongUsage };
+  }
+
   if (flags.apply == true && flags.confirmed != true) {
     process.stderr.write(
       'Cancelled. Re-run with --apply and confirm with y to unpack sessions.\n\n',
@@ -41,7 +48,6 @@ export async function runUnpackCommand(flags: UnpackFlags): Promise<CommandExit>
     return { exitCode: EXIT_CODES.wrongUsage };
   }
 
-  const { providers, isProviderUnknown } = selectProviders(flags.provider, flags.providers);
   const vaultPath = flags.vaultPath ?? (await findVaultPath(home));
 
   await warnAboutSessionsInDefaultVault(home, vaultPath);
@@ -55,13 +61,9 @@ export async function runUnpackCommand(flags: UnpackFlags): Promise<CommandExit>
   });
 
   if (flags.json == true) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    writeJsonReport(report);
   } else {
     process.stdout.write(`${createHumanUnpackReport(report)}\n`);
-  }
-
-  if (isProviderUnknown) {
-    return { exitCode: EXIT_CODES.wrongUsage };
   }
 
   return { exitCode: EXIT_CODES.success };

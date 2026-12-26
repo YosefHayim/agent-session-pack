@@ -8,6 +8,7 @@ import {
 } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
 import type { SelectorMode } from './selector.js';
 import {
@@ -192,7 +193,7 @@ async function restoreSelectedSession(
 
 function writeRestoreReport(report: EnsureRestoredReport, isJsonRequested: boolean): void {
   if (isJsonRequested) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    writeJsonReport(report);
     return;
   }
 

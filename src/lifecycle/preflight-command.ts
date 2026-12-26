@@ -7,6 +7,7 @@ import {
 import { isRestoreOnLaunchEnabled, pickVaultPath, readSetupSettings } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
 import { saveSessionAccess } from './access-log.js';
 import { extractSessionIdsFromArgv } from './session-arguments.js';
@@ -28,10 +29,15 @@ export async function runPreflightCommand(flags: PreflightFlags): Promise<Comman
     return { exitCode: EXIT_CODES.failed };
   }
 
-  const provider = readProviderId(flags.provider ?? '');
+  if (flags.provider == null) {
+    process.stderr.write('Missing provider. Use agent-session-pack preflight --provider <id>.\n');
+    return { exitCode: EXIT_CODES.wrongUsage };
+  }
+
+  const provider = readProviderId(flags.provider);
 
   if (provider == null) {
-    process.stderr.write(`Unknown or missing provider: ${flags.provider ?? ''}\n`);
+    process.stderr.write(`Unknown provider: ${flags.provider}\n`);
     return { exitCode: EXIT_CODES.wrongUsage };
   }
 
@@ -145,7 +151,7 @@ interface PreflightReport {
 
 function writePreflightReport(report: PreflightReport, isJsonRequested: boolean): void {
   if (isJsonRequested) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    writeJsonReport(report);
     return;
   }
 

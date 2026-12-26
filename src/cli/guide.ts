@@ -61,7 +61,7 @@ const RECOMMENDED_FLOW = [
   },
 ];
 
-const COMMANDS_THAT_CHANGE_FILES_WITHOUT_APPLY = [
+export const COMMANDS_THAT_CHANGE_FILES_WITHOUT_APPLY = [
   { command: 'restore', change: 'puts a packed session back.' },
   { command: 'open', change: 'puts a packed session back, even when lifecycle is off.' },
   { command: 'ensure-restored', change: 'puts a packed session back when lifecycle is on.' },
@@ -101,7 +101,8 @@ export const agentGuide = {
     'Prefer explicit subcommands with --json.',
     'Bare agent-session-pack is for human TTY setup.',
     'Use --dry-run before any --apply command.',
-    'The commands in safety.changesFilesWithoutApply have no preview.',
+    'The commands in safety.changesFilesWithoutApply have no preview and refuse --dry-run.',
+    '--dry-run together with --apply is refused, and nothing changes.',
     'Use --max --dry-run to preview every archive-mode session without touching files.',
     'Use --older-than 1d to skip recent sessions from roughly the last 24 hours.',
     'lifecycle enable installs provider wrappers + PATH hint; open/preflight auto-restore packed sessions.',

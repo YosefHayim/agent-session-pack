@@ -94,6 +94,7 @@ const COMMAND_HELP: Readonly<Record<CommandName, CommandHelp>> = {
     description:
       'Pack cold live sessions again (continuous storage). Uses setup coldAfter when lifecycle is enabled.',
     flags: [
+      PROVIDER_FLAG_LINE,
       APPLY_FLAG_LINE,
       YES_FLAG_LINE,
       '--dry-run            Preview cold candidates without packing.',

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -647,6 +647,99 @@ describe('a mistyped agent name', () => {
     expect(commandExit.exitCode).toBe(2);
     expect(printedOnStderr.join('')).toContain('Missing provider.');
     expect(printedOnStdout.join('')).toBe('');
+  });
+});
+
+describe('--dry-run', () => {
+  const printedOnStdout: string[] = [];
+  const printedOnStderr: string[] = [];
+  let home = '';
+
+  beforeEach(async function useEmptyHome() {
+    printedOnStdout.length = 0;
+    printedOnStderr.length = 0;
+    home = await createWorkspace();
+    vi.stubEnv('HOME', home);
+
+    vi.spyOn(process.stdout, 'write').mockImplementation(function keepStdout(chunk) {
+      printedOnStdout.push(String(chunk));
+      return true;
+    });
+
+    vi.spyOn(process.stderr, 'write').mockImplementation(function keepStderr(chunk) {
+      printedOnStderr.push(String(chunk));
+      return true;
+    });
+  });
+
+  afterEach(async function removeHome() {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    await rm(home, { recursive: true, force: true });
+  });
+
+  async function runTypedCommand(commandLine: string) {
+    const cliRead = readCliInvocation(commandLine.split(' '));
+
+    if (cliRead.status != 'ok') {
+      throw new Error(`Could not read the command line: ${commandLine}`);
+    }
+
+    return runNamedCommand(cliRead.invocation);
+  }
+
+  it.each([
+    'restore late-fee --dry-run',
+    'open late-fee --dry-run',
+    'ensure-restored late-fee --provider codex --dry-run',
+    'preflight --provider codex --dry-run',
+    'watch --dry-run',
+    'init --dry-run',
+    'init --apply --dry-run',
+    'lifecycle enable --dry-run',
+    'lifecycle ENABLE --dry-run',
+    'lifecycle disable --dry-run',
+  ])(
+    'refuses "%s", because that command has no preview',
+    async function refusesPreview(commandLine) {
+      const commandExit = await runTypedCommand(commandLine);
+
+      expect(commandExit.exitCode).toBe(2);
+      expect(printedOnStderr.join('')).toContain('has no preview');
+      expect(printedOnStdout.join('')).toBe('');
+      await expect(readdir(home)).resolves.toEqual([]);
+    },
+  );
+
+  it.each([
+    'pack --dry-run --apply --yes',
+    'unpack --dry-run --apply --yes',
+    'maintain --dry-run --apply --yes',
+  ])(
+    'refuses "%s", because a preview and a change were both asked for',
+    async function refusesBoth(commandLine) {
+      const commandExit = await runTypedCommand(commandLine);
+
+      expect(commandExit.exitCode).toBe(2);
+      expect(printedOnStderr.join('')).toBe(
+        'Choose --dry-run or --apply, not both. Nothing changed.\n',
+      );
+      expect(printedOnStdout.join('')).toBe('');
+      await expect(readdir(home)).resolves.toEqual([]);
+    },
+  );
+
+  it.each([
+    'pack --all-providers --dry-run --json',
+    'unpack --dry-run --json',
+    'lifecycle status --dry-run --json',
+    'list --dry-run --json',
+  ])('still answers "%s"', async function answersPreview(commandLine) {
+    const commandExit = await runTypedCommand(commandLine);
+
+    expect(commandExit.exitCode).toBe(0);
+    expect(printedOnStdout.join('')).not.toBe('');
+    await expect(readdir(home)).resolves.toEqual([]);
   });
 });
 

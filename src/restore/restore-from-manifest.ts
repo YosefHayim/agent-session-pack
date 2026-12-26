@@ -21,7 +21,6 @@ import {
   findArchivedStubCondition,
   moveOpenedStubAside,
   placeRestoredSession,
-  removeUntouchedStub,
 } from '../vault/stub.js';
 
 interface RestoreManifestRequest {
@@ -122,7 +121,6 @@ async function restoreManifestInPlace(request: RestoreManifestRequest): Promise<
   }
 
   if (stubCondition == 'untouched') {
-    await removeUntouchedStub(manifest.originalPath, originKind);
     await restoreArchivedSession(request, originKind);
     return { status: 'restored', conflictCopyPath: null };
   }

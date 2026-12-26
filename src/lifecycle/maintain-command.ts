@@ -1,7 +1,7 @@
 import { checkColdAge, DEFAULT_COLD_AFTER } from '../pack/duration.js';
 import { packProviderSessions } from '../pack/pack-all-providers.js';
 import { createHumanPackReport } from '../pack/report.js';
-import { allProviders } from '../providers/all.js';
+import { selectProviders } from '../providers/all.js';
 import { isRestoreOnLaunchEnabled, pickVaultPath, readSetupSettings } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
@@ -13,6 +13,7 @@ interface MaintainFlags {
   readonly confirmed?: boolean | undefined;
   readonly dryRun: boolean | undefined;
   readonly json: boolean | undefined;
+  readonly provider?: string | undefined;
   readonly yes: boolean | undefined;
   readonly compression?: CompressionAdapter | undefined;
   readonly home?: string | undefined;
@@ -53,8 +54,14 @@ export async function runMaintainCommand(flags: MaintainFlags): Promise<CommandE
     return { exitCode: EXIT_CODES.wrongUsage };
   }
 
+  const { providers, isProviderUnknown } = selectProviders(flags.provider);
+
+  if (isProviderUnknown) {
+    return { exitCode: EXIT_CODES.wrongUsage };
+  }
+
   const vaultPath = flags.vaultPath ?? pickVaultPath(home, setupSettings);
-  const archiveProviders = allProviders.filter(function isArchiveProvider(provider) {
+  const archiveProviders = providers.filter(function isArchiveProvider(provider) {
     return provider.mode == 'archive';
   });
 

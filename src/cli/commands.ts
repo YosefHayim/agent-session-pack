@@ -17,7 +17,7 @@ import { runScanCommand } from '../scan/scan-command.js';
 import { runInitCommand } from '../setup/init-command.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { runDoctorCommand } from './doctor.js';
-import { runGuideCommand } from './guide.js';
+import { COMMANDS_THAT_CHANGE_FILES_WITHOUT_APPLY, runGuideCommand } from './guide.js';
 import type { CliInvocation } from './invocation.js';
 
 export async function runNamedCommand(invocation: CliInvocation): Promise<CommandExit> {
@@ -27,6 +27,13 @@ export async function runNamedCommand(invocation: CliInvocation): Promise<Comman
 
   // Checked here so a mistyped name never reaches an apply question.
   if (isProviderUnknown) {
+    return { exitCode: EXIT_CODES.wrongUsage };
+  }
+
+  const dryRunRefusal = findDryRunRefusal(invocation);
+
+  if (dryRunRefusal != null) {
+    process.stderr.write(`${dryRunRefusal} Nothing changed.\n`);
     return { exitCode: EXIT_CODES.wrongUsage };
   }
 
@@ -72,6 +79,35 @@ export async function runNamedCommand(invocation: CliInvocation): Promise<Comman
         execArgv: invocation.execArgv,
       });
   }
+}
+
+function findDryRunRefusal(invocation: CliInvocation): string | null {
+  if (invocation.dryRun == false) {
+    return null;
+  }
+
+  let typedCommand: string = invocation.commandName;
+
+  if (invocation.commandName == 'lifecycle') {
+    const [lifecycleAction = ''] = invocation.positionals;
+    typedCommand = `lifecycle ${lifecycleAction.trim().toLowerCase()}`;
+  }
+
+  const hasNoPreview = COMMANDS_THAT_CHANGE_FILES_WITHOUT_APPLY.some(
+    function isTypedCommand(warning) {
+      return warning.command == typedCommand;
+    },
+  );
+
+  if (hasNoPreview) {
+    return `"${typedCommand}" has no preview, so it can't run with --dry-run.`;
+  }
+
+  if (invocation.apply) {
+    return 'Choose --dry-run or --apply, not both.';
+  }
+
+  return null;
 }
 
 function pickProviderArguments(invocation: CliInvocation): ReadonlyArray<string> {
@@ -139,6 +175,7 @@ async function confirmAndMaintain(invocation: CliInvocation): Promise<CommandExi
     confirmed,
     dryRun: invocation.dryRun,
     json: invocation.json,
+    provider: invocation.provider,
     yes: invocation.yes,
   });
 }

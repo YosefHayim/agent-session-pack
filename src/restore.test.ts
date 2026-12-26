@@ -36,7 +36,7 @@ import {
   type SessionManifest,
   writeSessionManifest,
 } from './vault/manifest.js';
-import { writeArchivedStub } from './vault/stub.js';
+import { findArchivedStubCondition, writeArchivedStub } from './vault/stub.js';
 
 type SelectorQuery = Omit<SessionSelectorRequest, 'manifests'>;
 
@@ -1303,6 +1303,76 @@ describe('restoreManifest with an opened stub', () => {
     );
     await expect(readdir(sessionFolder)).resolves.not.toContain('late.jsonl');
     await expect(readdir(conflictCopyPath)).resolves.toEqual(['late.jsonl']);
+  });
+
+  it('keeps the placeholder of a folder session when its archive is damaged', async function keepsFolderPlaceholder() {
+    const home = await createConflictWorkspace();
+    const sessionsRoot = join(home, '.codex', 'sessions');
+    await mkdir(sessionsRoot, { recursive: true });
+    const sessionFolder = await writeSessionDirectory(sessionsRoot);
+    const manifest = await packOneCodexSession(home, {
+      id: 'damaged-folder',
+      provider: 'codex',
+      title: 'damaged folder',
+      slug: 'damaged-folder',
+      originalPath: sessionFolder,
+      modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
+      sizeBytes: 64,
+      sourceKind: 'directory',
+    });
+    await writeFile(manifest.archivePath, 'damaged archive');
+
+    await expect(
+      restoreManifest({
+        compression: copyCompression,
+        home,
+        manifest,
+        vaultPath: join(home, '.agent-session-pack-test'),
+      }),
+    ).rejects.toThrow();
+
+    await expect(findArchivedStubCondition(sessionFolder, 'directory')).resolves.toBe('untouched');
+    await expect(readdir(sessionsRoot)).resolves.toEqual(['session-dir']);
+  });
+
+  it('keeps data that an agent writes into the placeholder during the restore', async function keepsNewData() {
+    const home = await createConflictWorkspace();
+    const sessionJsonl = '{"type":"user","text":"before pack"}\n';
+    const session = await writeColdSession({
+      home,
+      relativeDir: join('.codex', 'sessions', '2026', '06', '01'),
+      fileName: 'busy.jsonl',
+      sessionJsonl,
+      modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
+    });
+    const manifest = await packOneCodexSession(home, {
+      id: 'busy',
+      provider: 'codex',
+      title: 'busy',
+      slug: 'busy',
+      originalPath: session.path,
+      modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
+      sizeBytes: Buffer.byteLength(sessionJsonl, 'utf8'),
+      sourceKind: 'file',
+    });
+    const newLine = '{"type":"user","text":"written during the restore"}\n';
+
+    await expect(
+      restoreManifest({
+        compression: {
+          compress: copyCompression.compress,
+          async decompress(paths) {
+            await appendFile(session.path, newLine);
+            return copyCompression.decompress(paths);
+          },
+        },
+        home,
+        manifest,
+        vaultPath: join(home, '.agent-session-pack-test'),
+      }),
+    ).rejects.toThrow('a new file or folder is already there');
+
+    await expect(readFile(session.path, 'utf8')).resolves.toContain(newLine);
   });
 
   it('names the kept copy of new data when the restore itself fails', async () => {

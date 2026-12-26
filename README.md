@@ -71,7 +71,7 @@ Run `npx --yes agent-session-pack` with no arguments in a terminal for the guide
 
 `preflight`, `watch`, and `ensure-restored` are called by the lifecycle wrappers. Add `--json` for one JSON object. Add `--yes` with `--apply` to skip the prompt. Agent ids are `codex`, `claude`, `kiro`, `grok`, `kimi`, `opencode`, `gemini`, `cursor`, and `devin`.
 
-`npx --yes` only approves npm's temporary package download. `pack`, `unpack`, and `maintain` change nothing without `--apply`. `restore`, `open`, `ensure-restored`, `preflight`, `watch`, and `lifecycle enable` or `disable` change files right away, without `--apply`.
+`npx --yes` only approves npm's temporary package download. `pack`, `unpack`, and `maintain` change nothing without `--apply`. `restore`, `open`, `ensure-restored`, `preflight`, `watch`, and `lifecycle enable` or `disable` change files right away, without `--apply`. These have no preview, so they refuse `--dry-run`. `--dry-run` together with `--apply` is refused too.
 
 ### Choosing `--older-than`
 

@@ -30,7 +30,8 @@ export function parseSessionManifest(parsed: unknown): SessionManifest {
     archiveBytes = readRequiredNumber(fields, 'archiveBytes');
   }
 
-  let sourceKind: SessionManifest['sourceKind'];
+  // Manifests written before this field existed only described single files.
+  let sourceKind: SessionManifest['sourceKind'] = 'file';
 
   if (Object.hasOwn(fields, 'sourceKind')) {
     sourceKind = readOriginKind(fields.sourceKind);

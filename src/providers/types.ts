@@ -24,7 +24,7 @@ export interface DiscoveredSession {
   readonly originalPath: string;
   readonly modifiedAt: Date;
   readonly sizeBytes: number;
-  readonly sourceKind?: SessionOriginKind;
+  readonly sourceKind: SessionOriginKind;
   readonly createdAt?: Date;
   readonly status?: 'live' | 'cold' | 'archived' | 'restored' | 'pinned' | 'quarantined';
   readonly archivePath?: string;

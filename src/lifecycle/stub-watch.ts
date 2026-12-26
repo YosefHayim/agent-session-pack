@@ -62,7 +62,7 @@ function createStubRestorer(request: WatchSessionStubsRequest) {
   const restoringPaths = new Set<string>();
 
   return async function restoreStubIfNeeded(manifest: SessionManifest, trigger: CheckTrigger) {
-    const originKind = manifest.sourceKind ?? 'file';
+    const originKind = manifest.sourceKind;
     const stubCondition = await findArchivedStubCondition(manifest.originalPath, originKind);
 
     if (stubCondition == 'not-stub') {

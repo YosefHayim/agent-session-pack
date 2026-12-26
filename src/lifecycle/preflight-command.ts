@@ -1,10 +1,13 @@
 import { type ProviderId, readProviderId } from '../providers/types.js';
-import { type EnsureRestoredReport, ensureSessionRestored } from '../restore/session.js';
-import { isRestoreOnLaunchEnabled, readSetupSettings } from '../setup/settings.js';
+import {
+  type EnsureRestoredReport,
+  ensureSessionRestored,
+  isSessionUsable,
+} from '../restore/session.js';
+import { isRestoreOnLaunchEnabled, pickVaultPath, readSetupSettings } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
-import { createDefaultVaultPath } from '../vault/paths.js';
 import { saveSessionAccess } from './access-log.js';
 import { extractSessionIdsFromArgv } from './session-arguments.js';
 
@@ -68,7 +71,7 @@ export async function runPreflightCommand(flags: PreflightFlags): Promise<Comman
 
   const restores = await restoreNamedSessions({
     home,
-    vaultPath: flags.vaultPath ?? setupSettings?.vaultPath ?? createDefaultVaultPath(home),
+    vaultPath: flags.vaultPath ?? pickVaultPath(home, setupSettings),
     provider,
     sessionIds,
     compression: flags.compression ?? createZstdCompression(),
@@ -118,9 +121,7 @@ async function restoreNamedSessions(request: NamedSessionsRequest) {
 
     restores.push(report);
 
-    const isSessionUsable = report.status == 'restored' || report.status == 'already-present';
-
-    if (isSessionUsable && report.sessionId != null) {
+    if (isSessionUsable(report) && report.sessionId != null) {
       await saveSessionAccess({
         vaultPath,
         provider,

@@ -1,6 +1,11 @@
 import { saveSessionAccess } from '../lifecycle/access-log.js';
 import { parseOptionalProvider } from '../providers/all.js';
-import { findVaultPath, isRestoreOnLaunchEnabled, readSetupSettings } from '../setup/settings.js';
+import {
+  findVaultPath,
+  isRestoreOnLaunchEnabled,
+  pickVaultPath,
+  readSetupSettings,
+} from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
@@ -8,6 +13,7 @@ import type { SelectorMode } from './selector.js';
 import {
   type EnsureRestoredReport,
   ensureSessionRestored,
+  isSessionUsable,
   type RestoreCommandName,
 } from './session.js';
 
@@ -174,7 +180,7 @@ async function restoreSelectedSession(
   return ensureSessionRestored({
     command,
     home,
-    vaultPath: flags.vaultPath ?? (await findVaultPath(home)),
+    vaultPath: flags.vaultPath ?? pickVaultPath(home, setupSettings),
     selector,
     selectorMatch,
     provider,
@@ -182,10 +188,6 @@ async function restoreSelectedSession(
     restoreOnLaunchEnabled: isRestoreOnLaunchEnabled(setupSettings),
     requireLifecycleEnabled,
   });
-}
-
-function isSessionUsable(report: EnsureRestoredReport): boolean {
-  return report.status == 'restored' || report.status == 'already-present';
 }
 
 function writeRestoreReport(report: EnsureRestoredReport, isJsonRequested: boolean): void {

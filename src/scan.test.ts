@@ -170,6 +170,7 @@ describe('provider inventory', () => {
             originalPath: join(root, 'sessions.db'),
             modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
             sizeBytes: 10_000,
+            sourceKind: 'file',
           },
         ]),
     };
@@ -211,6 +212,7 @@ describe('human scan output', () => {
           originalPath: '/tmp/session.jsonl',
           modifiedAt: new Date('2026-07-06T10:00:00.000Z'),
           sizeBytes: 1234,
+          sourceKind: 'file',
           status: 'live',
         },
       ],
@@ -236,6 +238,7 @@ describe('human scan output', () => {
           originalPath: '/sessions/\u001b]0;renamed\u0007.jsonl',
           modifiedAt: new Date('2026-07-06T10:00:00.000Z'),
           sizeBytes: 1234,
+          sourceKind: 'file',
         },
       ],
     });
@@ -389,6 +392,7 @@ async function savePackedSession(
     sourceSha256: 'sha',
     sourceBytes: 2048,
     archivedAt: '2026-07-01T00:00:00.000Z',
+    sourceKind: 'file',
   });
 }
 

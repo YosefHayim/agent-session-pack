@@ -945,7 +945,91 @@ describe('unpackCommand', () => {
     expect(Array.isArray(printedDocument.rows)).toBe(true);
     expect(commandExit.exitCode).toBe(0);
   });
+
+  it('packs into and unpacks from the vault folder saved in setup', async () => {
+    const home = await createWorkspaceUnpackCommand();
+    const savedVaultPath = join(home, 'external-drive', 'vault');
+    const session = await createColdCodexSession(home);
+    await saveVaultPath(home, savedVaultPath);
+
+    await runPackCommand({
+      allProviders: true,
+      apply: true,
+      compression: copyCompression,
+      confirmed: true,
+      dryRun: undefined,
+      home,
+      json: true,
+      olderThan: '7d',
+      provider: undefined,
+      yes: true,
+    });
+
+    await expect(listVaultSessionManifests(savedVaultPath)).resolves.toHaveLength(1);
+    await expect(
+      listVaultSessionManifests(join(home, '.agent-session-pack')),
+    ).resolves.toHaveLength(0);
+
+    await runUnpackCommand({
+      allProviders: true,
+      apply: true,
+      compression: copyCompression,
+      confirmed: true,
+      home,
+      json: true,
+      provider: undefined,
+      yes: true,
+    });
+
+    await expect(readFile(session.path, 'utf8')).resolves.toBe(session.sessionJsonl);
+  });
+
+  it('says where sessions packed by an earlier version are when setup saved another folder', async () => {
+    const home = await createWorkspaceUnpackCommand();
+    const defaultVaultPath = join(home, '.agent-session-pack');
+    await createColdCodexSession(home);
+    await runPackCommand({
+      allProviders: true,
+      apply: true,
+      compression: copyCompression,
+      confirmed: true,
+      dryRun: undefined,
+      home,
+      json: true,
+      olderThan: '7d',
+      provider: undefined,
+      yes: true,
+    });
+    await saveVaultPath(home, join(home, 'external-drive', 'vault'));
+    writes.length = 0;
+
+    await runUnpackCommand({
+      allProviders: true,
+      apply: false,
+      compression: copyCompression,
+      home,
+      json: undefined,
+      provider: undefined,
+      yes: undefined,
+    });
+
+    expect(writes.join('')).toContain(`Packed sessions still in ${defaultVaultPath}: 1.`);
+  });
 });
+
+async function saveVaultPath(home: string, vaultPath: string): Promise<void> {
+  await writeSetupSettings({
+    home,
+    config: {
+      version: 1,
+      providers: ['codex'],
+      vaultPath,
+      coldAfter: '7d',
+      createdAt: '2026-07-07T00:00:00.000Z',
+      updatedAt: '2026-07-07T00:00:00.000Z',
+    },
+  });
+}
 
 function createConflictWorkspace(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'agent-session-pack-restore-conflict-'));

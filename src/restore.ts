@@ -36,7 +36,12 @@ import {
   type SessionOriginKind,
   selectProviders,
 } from './providers.js';
-import { isRestoreOnLaunchEnabled, readSetupSettings } from './setup.js';
+import {
+  createSettingsPath,
+  findVaultPath,
+  isRestoreOnLaunchEnabled,
+  readSetupSettings,
+} from './setup.js';
 
 const RESTORED_EXIT = 'restored';
 
@@ -1285,10 +1290,13 @@ export async function runUnpackCommand(flags: UnpackFlags): Promise<CommandExit>
 
   const { providers, isProviderUnknown } = selectProviders(flags.provider, flags.providers);
   const providerExitCode = isProviderUnknown ? UsageExitCodeUnpackCommand : 0;
+  const vaultPath = flags.vaultPath ?? (await findVaultPath(home));
+
+  await warnAboutSessionsInDefaultVault(home, vaultPath);
 
   const report = await unpackProviderSessions({
     home,
-    vaultPath: flags.vaultPath ?? createDefaultVaultPath(home),
+    vaultPath,
     providers,
     apply: flags.apply == true,
     compression: flags.compression ?? createZstdCompression(),
@@ -1301,6 +1309,29 @@ export async function runUnpackCommand(flags: UnpackFlags): Promise<CommandExit>
 
   process.stdout.write(`${createHumanUnpackReport(report)}\n`);
   return { exitCode: providerExitCode };
+}
+
+// Versions up to 0.5.0 always packed into the default vault, even when setup saved another folder.
+async function warnAboutSessionsInDefaultVault(home: string, vaultPath: string): Promise<void> {
+  const defaultVaultPath = createDefaultVaultPath(home);
+
+  if (vaultPath == defaultVaultPath) {
+    return;
+  }
+
+  const sessionsInDefaultVault = await listVaultSessionManifests(defaultVaultPath);
+
+  if (sessionsInDefaultVault.length == 0) {
+    return;
+  }
+
+  process.stderr.write(
+    [
+      `Packed sessions still in ${defaultVaultPath}: ${sessionsInDefaultVault.length}.`,
+      `To restore them, set vaultPath to that folder in ${createSettingsPath(home)} and run unpack again.`,
+      '',
+    ].join('\n'),
+  );
 }
 
 const NO_FILES_CHANGED_MESSAGE = 'No files changed.';

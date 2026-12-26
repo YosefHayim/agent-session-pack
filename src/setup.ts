@@ -3,12 +3,14 @@ import { access, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/pr
 import { dirname, join, resolve } from 'node:path';
 import {
   type CommandExit,
+  createDefaultVaultPath,
   HOME_NOT_SET_CANCEL_MESSAGE,
   isPathInsideOrSame,
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
   readFileSystemErrorCode,
   readHomeFolder,
+  requireHome,
 } from './archive.js';
 import { DEFAULT_COLD_AFTER, DEFAULT_COLD_AFTER_MS } from './pack.js';
 import {
@@ -133,6 +135,16 @@ export async function readSetupSettings(home: string): Promise<SetupSettings | n
   }
 
   return readSetupSettingsDocument(JSON.parse(settingsFileContents));
+}
+
+export async function findVaultPath(home: string): Promise<string> {
+  const savedSettings = await readSetupSettings(home);
+
+  if (savedSettings == null) {
+    return createDefaultVaultPath(home);
+  }
+
+  return savedSettings.vaultPath;
 }
 
 function readSetupSettingsDocument(parsed: unknown): SetupSettings {
@@ -347,40 +359,109 @@ async function assertWritable(path: string): Promise<void> {
 
 export interface InitFlags {
   readonly apply?: boolean;
+  readonly home?: string;
   readonly json?: boolean;
 }
 
-export async function runInitCommand(flags: InitFlags): Promise<CommandExit> {
-  if (flags.json == true) {
-    process.stdout.write(
-      `${JSON.stringify({
-        vaultPath: '~/.agent-session-pack',
-        coldAfter: DEFAULT_COLD_AFTER,
-        restoreCacheAfter: '7d',
-        lifecycle: 'manual-proof-only',
-        plannedLifecycle: 'restore-on-launch-pack-on-close',
-        apply: flags.apply == true,
-      })}\n`,
-    );
-    return { exitCode: 0 };
+export const DEFAULT_PROVIDER_IDS: ReadonlyArray<ProviderId> = [
+  'codex',
+  'claude',
+  'grok',
+  'gemini',
+];
+
+type SettingsStatus = 'already-exists' | 'saved';
+
+async function saveDefaultSettingsOnce(home: string): Promise<SettingsStatus> {
+  const savedSettings = await readSetupSettings(home);
+
+  if (savedSettings != null) {
+    return 'already-exists';
   }
 
-  if (isTerminalSession()) {
+  const timestamp = new Date().toISOString();
+
+  await writeSetupSettings({
+    home,
+    config: {
+      version: 1,
+      providers: DEFAULT_PROVIDER_IDS,
+      vaultPath: createDefaultVaultPath(home),
+      coldAfter: DEFAULT_COLD_AFTER,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    },
+  });
+
+  return 'saved';
+}
+
+export async function runInitCommand(flags: InitFlags): Promise<CommandExit> {
+  if (flags.json != true && isTerminalSession()) {
     await runFirstSetup();
     return { exitCode: 0 };
   }
 
-  process.stdout.write('Agent Session Pack init\n');
-  process.stdout.write(
-    'Defaults: vault ~/.agent-session-pack, coldAfter 7d, restoreCacheAfter 7d.\n',
-  );
-  process.stdout.write(
-    'Lifecycle target: restore selected provider sessions on relaunch, then pack cold sessions after close.\n',
-  );
-  process.stdout.write('Provider selection will be explicit before lifecycle hooks are written.\n');
-  process.stdout.write('Dry run only. Re-run with --apply to write config.\n');
-  process.stdout.write('No files changed.\n');
+  if (flags.apply != true) {
+    if (flags.json == true) {
+      writeStructuredInit({ apply: false });
+      return { exitCode: 0 };
+    }
+
+    writeHumanInit(['Dry run only. Re-run with --apply to write config.', 'No files changed.']);
+    return { exitCode: 0 };
+  }
+
+  const home = requireHome(flags.home);
+
+  if (home == null) {
+    return { exitCode: 1 };
+  }
+
+  const settingsStatus = await saveDefaultSettingsOnce(home);
+
+  if (flags.json == true) {
+    writeStructuredInit({ apply: true, settingsStatus });
+    return { exitCode: 0 };
+  }
+
+  const settingsPath = createSettingsPath(home);
+
+  if (settingsStatus == 'already-exists') {
+    writeHumanInit([`Settings already exist at ${settingsPath}.`, 'No files changed.']);
+    return { exitCode: 0 };
+  }
+
+  writeHumanInit([`Saved the default settings to ${settingsPath}.`]);
   return { exitCode: 0 };
+}
+
+function writeStructuredInit(applied: {
+  readonly apply: boolean;
+  readonly settingsStatus?: SettingsStatus;
+}): void {
+  const initReport = {
+    vaultPath: DEFAULT_VAULT_PATH,
+    coldAfter: DEFAULT_COLD_AFTER,
+    restoreCacheAfter: '7d',
+    lifecycle: 'manual-proof-only',
+    plannedLifecycle: 'restore-on-launch-pack-on-close',
+    ...applied,
+  };
+
+  process.stdout.write(`${JSON.stringify(initReport)}\n`);
+}
+
+function writeHumanInit(outcomeLines: ReadonlyArray<string>): void {
+  const lines = [
+    'Agent Session Pack init',
+    'Defaults: vault ~/.agent-session-pack, coldAfter 7d, restoreCacheAfter 7d.',
+    'Lifecycle target: restore selected provider sessions on relaunch, then pack cold sessions after close.',
+    'Provider selection will be explicit before lifecycle hooks are written.',
+    ...outcomeLines,
+  ];
+
+  process.stdout.write(`${lines.join('\n')}\n`);
 }
 
 function isTerminalSession(): boolean {

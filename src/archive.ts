@@ -959,7 +959,7 @@ function warnSkippedManifest(manifestPath: string, error: unknown): void {
 
 // A manifest file name or field can hold any character. Escape codes printed as they are could
 // change what the terminal shows, so they are removed first.
-function removeTerminalControlCharacters(message: string): string {
+export function removeTerminalControlCharacters(message: string): string {
   // Matches Unicode control characters: C0 codes, DEL and C1 codes.
   const terminalControlCharacter = /\p{Cc}/gu;
 

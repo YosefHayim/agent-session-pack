@@ -372,7 +372,7 @@ const COMMAND_HELP = {
     flags: [JSON_FLAG_LINE],
   },
   list: {
-    description: 'List indexed sessions with date, status, and path.',
+    description: 'List sessions in the vault with date, size, status, name, and path.',
     flags: [PROVIDER_FLAG_LINE, JSON_FLAG_LINE],
   },
   unpack: {
@@ -772,7 +772,10 @@ export async function runNamedCommand(invocation: CliInvocation): Promise<Comman
         json: invocation.json,
       });
     case 'list':
-      return runListCommand();
+      return runListCommand({
+        provider: invocation.provider,
+        json: invocation.json,
+      });
     case 'pack':
       return runPackFromInvocation(invocation);
     case 'unpack':

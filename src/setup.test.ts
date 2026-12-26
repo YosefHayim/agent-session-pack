@@ -170,10 +170,44 @@ describe('init command', () => {
   });
 
   it('includes apply:true in JSON when --apply is set', async () => {
-    await runInitCommand({ json: true, apply: true });
+    const home = await createWorkspace();
+
+    await runInitCommand({ json: true, apply: true, home });
 
     const printedDocument = JSON.parse(writes.join(''));
     expect(printedDocument.apply).toBe(true);
+    expect(printedDocument.settingsStatus).toBe('saved');
+    await expect(readSetupSettings(home)).resolves.toMatchObject({ coldAfter: '7d' });
+  });
+
+  it('saves the default settings with --apply outside a terminal', async () => {
+    const home = await createWorkspace();
+
+    await runInitCommand({ apply: true, home });
+
+    await expect(readSetupSettings(home)).resolves.toMatchObject({
+      vaultPath: join(home, '.agent-session-pack'),
+      coldAfter: '7d',
+    });
+    expect(writes.join('')).toContain(`Saved the default settings to ${createSettingsPath(home)}.`);
+  });
+
+  it('never replaces settings that already exist', async () => {
+    const home = await createWorkspace();
+    const savedSettings = {
+      version: 1,
+      providers: ['codex'],
+      vaultPath: join(home, 'my-vault'),
+      coldAfter: '30d',
+      createdAt: '2026-07-07T00:00:00.000Z',
+      updatedAt: '2026-07-07T00:00:00.000Z',
+    } as const;
+    await writeSetupSettings({ home, config: savedSettings });
+
+    await runInitCommand({ apply: true, home });
+
+    await expect(readSetupSettings(home)).resolves.toMatchObject(savedSettings);
+    expect(writes.join('')).toContain('Settings already exist');
   });
 
   it('prints dry-run human defaults on non-TTY without prompts', async () => {

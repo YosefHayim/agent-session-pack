@@ -27,6 +27,7 @@ import {
 } from './providers.js';
 import { type EnsureRestoredReport, ensureSessionRestored } from './restore.js';
 import {
+  DEFAULT_PROVIDER_IDS,
   isRestoreOnLaunchEnabled,
   readSetupSettings,
   type SetupSettings,
@@ -708,7 +709,7 @@ function createLifecycleSettings(request: {
   if (request.existingConfig == null) {
     return {
       version: 1,
-      providers: ['codex', 'claude', 'grok', 'gemini'],
+      providers: DEFAULT_PROVIDER_IDS,
       vaultPath,
       coldAfter: DEFAULT_COLD_AFTER,
       createdAt: timestamp,
@@ -1102,6 +1103,7 @@ export async function runWatchCommand(flags: WatchFlags): Promise<CommandExit> {
   const isMachineReadableRequested = flags.json == true;
 
   let childExitCode: number | null = null;
+  let hasChildFailedToStart = false;
   let stop = false;
 
   // Watch runs even when restore on launch is off; wrappers enable lifecycle first.
@@ -1124,7 +1126,14 @@ export async function runWatchCommand(flags: WatchFlags): Promise<CommandExit> {
       stop = true;
     }
 
+    function reportChildStartFailure(error: Error): void {
+      process.stderr.write(`Could not start ${command}: ${error.message}\n`);
+      hasChildFailedToStart = true;
+      stop = true;
+    }
+
     child.on('exit', recordChildExit);
+    child.on('error', reportChildStartFailure);
   } else {
     function requestWatchStop(): void {
       stop = true;
@@ -1165,6 +1174,10 @@ export async function runWatchCommand(flags: WatchFlags): Promise<CommandExit> {
     shouldStop: isWatchStopped,
     onEvent: writeWatchEvent,
   });
+
+  if (hasChildFailedToStart) {
+    return { exitCode: 1 };
+  }
 
   if (childExitCode != null) {
     await packColdSessionsOnClose({

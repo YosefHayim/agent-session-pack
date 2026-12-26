@@ -8,11 +8,15 @@ import {
   describeBytes,
   describeOptionalBytes,
   describeOptionalPercent,
+  findArchivedStubCondition,
   HOME_NOT_SET_CANCEL_MESSAGE,
   isPathPresent,
+  listVaultSessionManifests,
   readHomeFolder,
   readSha256Path,
+  removeTerminalControlCharacters,
   requireHome,
+  type SessionManifest,
   sumSessionBytes,
   writeVerifiedArchive,
 } from './archive.js';
@@ -29,6 +33,7 @@ import {
   type SessionStore,
   selectProviders,
 } from './providers.js';
+import { findVaultPath } from './setup.js';
 
 export interface ScanRequest {
   readonly stores: ReadonlyArray<SessionStore>;
@@ -411,9 +416,93 @@ export async function runScanCommand(flags: ScanFlags): Promise<CommandExit> {
   return { exitCode: providerExitCode };
 }
 
-export function runListCommand(): CommandExit {
-  process.stdout.write('No indexed sessions yet. Run agent-session-pack scan first.\n');
+export interface ListFlags {
+  readonly home?: string;
+  readonly json?: boolean;
+  readonly provider?: string;
+}
+
+export async function runListCommand(flags: ListFlags): Promise<CommandExit> {
+  const home = requireHome(flags.home);
+
+  if (home == null) {
+    return { exitCode: 1 };
+  }
+
+  const { providers, isProviderUnknown } = selectProviders(flags.provider);
+
+  if (isProviderUnknown) {
+    return { exitCode: 2 };
+  }
+
+  function isFromSelectedProvider(manifest: SessionManifest): boolean {
+    return providers.some(function hasSameId(provider) {
+      return provider.id == manifest.provider;
+    });
+  }
+
+  const vaultPath = await findVaultPath(home);
+  const manifests = await listVaultSessionManifests(vaultPath);
+  const vaultSessions: VaultSession[] = [];
+
+  for (const manifest of manifests.filter(isFromSelectedProvider)) {
+    const status = await findVaultSessionStatus(manifest);
+    vaultSessions.push({ ...manifest, status });
+  }
+
+  if (flags.json == true) {
+    const vaultSessionsReport = { command: 'list', vaultPath, sessions: vaultSessions };
+    process.stdout.write(`${JSON.stringify(vaultSessionsReport, null, 2)}\n`);
+    return { exitCode: 0 };
+  }
+
+  if (vaultSessions.length == 0) {
+    process.stdout.write(`No packed sessions in ${vaultPath}.\n`);
+    return { exitCode: 0 };
+  }
+
+  const lines = [
+    `Sessions in ${vaultPath}`,
+    '',
+    'Provider   Packed on    Size       Status     Name   Path',
+    ...vaultSessions.map(createVaultSessionLine),
+  ];
+  process.stdout.write(`${lines.join('\n')}\n`);
   return { exitCode: 0 };
+}
+
+interface VaultSession extends SessionManifest {
+  readonly status: 'packed' | 'restored';
+}
+
+// Restoring keeps the archive, so the vault alone can't tell whether a session is still packed.
+async function findVaultSessionStatus(manifest: SessionManifest): Promise<VaultSession['status']> {
+  const isOriginalPresent = await isPathPresent(manifest.originalPath);
+
+  if (!isOriginalPresent) {
+    return 'packed';
+  }
+
+  const originKind = manifest.sourceKind ?? 'file';
+  const stubCondition = await findArchivedStubCondition(manifest.originalPath, originKind);
+
+  if (stubCondition == 'not-stub') {
+    return 'restored';
+  }
+
+  return 'packed';
+}
+
+function createVaultSessionLine(vaultSession: VaultSession): string {
+  const provider = vaultSession.provider.padEnd(10);
+  const isoDateLength = 10;
+  const packedDate = vaultSession.archivedAt.slice(0, isoDateLength);
+  const size = describeBytes(vaultSession.sourceBytes).padEnd(10);
+  const status = vaultSession.status.padEnd(10);
+  const title = createTitlePreview(vaultSession.title);
+  const line = `${provider} ${packedDate}   ${size} ${status} ${title}   ${vaultSession.originalPath}`;
+
+  return removeTerminalControlCharacters(line);
 }
 
 export async function runReviewSessions(

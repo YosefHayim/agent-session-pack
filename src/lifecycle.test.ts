@@ -858,6 +858,56 @@ describe('vault folder of the lifecycle commands', () => {
     await rm(home, { recursive: true, force: true });
   });
 
+  it('maintain packs only the chosen agent, or every agent when none is chosen', async function packsChosenAgent() {
+    const home = await mkdtemp(join(tmpdir(), 'asp-maintain-agent-'));
+    const vaultPath = join(home, 'vault');
+    await writeColdSession({
+      home,
+      relativeDir: join('.codex', 'sessions', '2026', '06', '01'),
+      fileName: 'codex-cold.jsonl',
+      sessionJsonl: '{"type":"user","text":"codex"}\n',
+      modifiedAt: coldModifiedAtPackColdSessionsOnClose,
+    });
+    await writeColdSession({
+      home,
+      relativeDir: join('.claude', 'projects', 'shop'),
+      fileName: 'claude-cold.jsonl',
+      sessionJsonl: '{"type":"user","text":"claude"}\n',
+      modifiedAt: coldModifiedAtPackColdSessionsOnClose,
+    });
+    await writeSetupSettings({ home, config: createSettings(vaultPath, false) });
+    const maintainFlags = {
+      home,
+      apply: true,
+      confirmed: true,
+      dryRun: undefined,
+      json: true,
+      yes: true,
+      now: nowPackColdSessionsOnClose,
+      compression: copyCompression,
+    };
+
+    await runMaintainCommand({ ...maintainFlags, provider: 'cursor' });
+    const packedForBackupOnlyAgent = await listVaultSessionManifests(vaultPath);
+
+    await runMaintainCommand({ ...maintainFlags, provider: 'codex' });
+    const packedForCodex = await listVaultSessionManifests(vaultPath);
+
+    await runMaintainCommand(maintainFlags);
+    const packedForEveryAgent = await listVaultSessionManifests(vaultPath);
+
+    const packedProviders = packedForEveryAgent.map(function readProvider(manifest) {
+      return manifest.provider;
+    });
+
+    expect(packedForBackupOnlyAgent).toEqual([]);
+    expect(packedForCodex).toHaveLength(1);
+    expect(packedForCodex[0]?.provider).toBe('codex');
+    expect(packedProviders).toHaveLength(2);
+    expect(packedProviders).toEqual(expect.arrayContaining(['claude', 'codex']));
+    await rm(home, { recursive: true, force: true });
+  });
+
   it('watch restores from the saved folder when the program opens a session', async () => {
     const home = await mkdtemp(join(tmpdir(), 'asp-vault-watch-'));
     const savedVaultPath = join(home, 'external-drive', 'vault');

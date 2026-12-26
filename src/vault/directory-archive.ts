@@ -29,8 +29,8 @@ interface DirectoryRestoreRequest {
   readonly compression: CompressionAdapter;
 }
 
-// The caller clears the original path first (an untouched stub is removed, an opened one is moved
-// aside). This function never deletes anything at the original path.
+// The caller moves an opened stub aside first. Only an untouched stub is removed from the original
+// path, right before the checked copy is placed there.
 export async function restoreDirectoryArchive(request: DirectoryRestoreRequest): Promise<void> {
   await ensureParentDirectory(request.restoredPath);
   await removePath(request.restoredPath);

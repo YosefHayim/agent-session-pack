@@ -146,10 +146,7 @@ function isStubDocument(stubText: string): boolean {
 
 // Removes a stub nobody wrote into. rmdir fails when the folder gained a file in the meantime,
 // so new data is never deleted.
-export async function removeUntouchedStub(
-  path: string,
-  originKind: SessionOriginKind,
-): Promise<void> {
+async function removeUntouchedStub(path: string, originKind: SessionOriginKind): Promise<void> {
   if (originKind == 'directory') {
     await removeUntouchedDirectoryStub(path);
     return;
@@ -205,6 +202,7 @@ function createConflictCopyPath(path: string): string {
 
 // The restored copy waits next to the original path, so the last step is a link or rename in one
 // folder. A link never replaces a file a provider created in the meantime.
+// An untouched stub is removed only here, so a restore that fails earlier leaves it in place.
 export async function placeRestoredSession(
   restoredPath: string,
   originalPath: string,
@@ -216,6 +214,12 @@ export async function placeRestoredSession(
   await movePath(restoredPath, stagingPath);
 
   try {
+    const stubCondition = await findArchivedStubCondition(originalPath, originKind);
+
+    if (stubCondition == 'untouched') {
+      await removeUntouchedStub(originalPath, originKind);
+    }
+
     if (originKind == 'directory') {
       await rename(stagingPath, originalPath);
       return;

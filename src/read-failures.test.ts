@@ -162,6 +162,25 @@ describe('a read that fails is reported, never taken for a missing file', () => 
     await expect(readdir(join(vaultPath, 'manifests', 'codex'))).resolves.toHaveLength(1);
     await expect(readdir(dirname(originalPath))).resolves.toEqual([]);
   });
+
+  it('keeps the placeholder of a session when its archive is gone', async function keepsPlaceholder() {
+    const { originalPath } = await packColdSession(home, copyCompression);
+    const placeholder = await readFile(originalPath, 'utf8');
+    await rm(join(createDefaultVaultPath(home), 'archives'), { recursive: true });
+
+    const restore = runRestoreCommand({
+      home,
+      selector: 'codex:late-fee',
+      provider: undefined,
+      to: undefined,
+      json: true,
+      compression: copyCompression,
+    });
+
+    await expect(restore).rejects.toThrow('ENOENT');
+    await expect(readFile(originalPath, 'utf8')).resolves.toBe(placeholder);
+    await expect(readdir(dirname(originalPath))).resolves.toHaveLength(1);
+  });
 });
 
 describe('JSON output', () => {

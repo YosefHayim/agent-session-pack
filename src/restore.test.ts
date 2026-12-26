@@ -1375,6 +1375,41 @@ describe('restoreManifest with an opened stub', () => {
     await expect(readFile(session.path, 'utf8')).resolves.toContain(newLine);
   });
 
+  it('keeps a file that an agent adds to a folder placeholder during the restore', async function keepsNewFile() {
+    const home = await createConflictWorkspace();
+    const sessionsRoot = join(home, '.codex', 'sessions');
+    await mkdir(sessionsRoot, { recursive: true });
+    const sessionFolder = await writeSessionDirectory(sessionsRoot);
+    const manifest = await packOneCodexSession(home, {
+      id: 'busy-folder',
+      provider: 'codex',
+      title: 'busy folder',
+      slug: 'busy-folder',
+      originalPath: sessionFolder,
+      modifiedAt: new Date('2026-06-01T12:00:00.000Z'),
+      sizeBytes: 64,
+      sourceKind: 'directory',
+    });
+    const newFilePath = join(sessionFolder, 'new.jsonl');
+
+    await expect(
+      restoreManifest({
+        compression: {
+          compress: copyCompression.compress,
+          async decompress(paths) {
+            await writeFile(newFilePath, 'written during the restore');
+            return copyCompression.decompress(paths);
+          },
+        },
+        home,
+        manifest,
+        vaultPath: join(home, '.agent-session-pack-test'),
+      }),
+    ).rejects.toThrow('a new file or folder is already there');
+
+    await expect(readFile(newFilePath, 'utf8')).resolves.toBe('written during the restore');
+  });
+
   it('names the kept copy of new data when the restore itself fails', async () => {
     const home = await createConflictWorkspace();
     const sessionJsonl = '{"type":"user","text":"before pack"}\n';

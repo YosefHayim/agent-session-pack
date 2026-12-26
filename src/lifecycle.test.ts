@@ -887,6 +887,9 @@ describe('vault folder of the lifecycle commands', () => {
       compression: copyCompression,
     };
 
+    await runMaintainCommand({ ...maintainFlags, provider: 'cursor' });
+    const packedForBackupOnlyAgent = await listVaultSessionManifests(vaultPath);
+
     await runMaintainCommand({ ...maintainFlags, provider: 'codex' });
     const packedForCodex = await listVaultSessionManifests(vaultPath);
 
@@ -897,6 +900,7 @@ describe('vault folder of the lifecycle commands', () => {
       return manifest.provider;
     });
 
+    expect(packedForBackupOnlyAgent).toEqual([]);
     expect(packedForCodex).toHaveLength(1);
     expect(packedForCodex[0]?.provider).toBe('codex');
     expect(packedProviders).toHaveLength(2);

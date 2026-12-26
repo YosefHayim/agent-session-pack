@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWrappersBinPath, uninstallLifecycleWrappers } from './lifecycle/wrappers.js';
-import { packProviderSessions } from './pack/sessions.js';
+import { packProviderSessions } from './pack/pack-all-providers.js';
 import { codexProvider } from './providers/codex.js';
 import { runRestoreCommand } from './restore/commands.js';
 import { runListCommand } from './scan/list-command.js';

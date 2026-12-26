@@ -1,6 +1,6 @@
 import { checkColdAge, DEFAULT_COLD_AFTER } from '../pack/duration.js';
+import { packProviderSessions } from '../pack/pack-all-providers.js';
 import { createHumanPackReport } from '../pack/report.js';
-import { packProviderSessions } from '../pack/sessions.js';
 import { allProviders } from '../providers/all.js';
 import { isRestoreOnLaunchEnabled, pickVaultPath, readSetupSettings } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';

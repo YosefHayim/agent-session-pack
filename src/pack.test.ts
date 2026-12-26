@@ -13,9 +13,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runPackCommand } from './pack/command.js';
 import { checkColdAge } from './pack/duration.js';
+import { type PackSessionsReport, packProviderSessions } from './pack/pack-all-providers.js';
 import { createPackPlan } from './pack/plan.js';
 import { createHumanPackPlan } from './pack/plan-report.js';
-import { type PackSessionsReport, packProviderSessions } from './pack/sessions.js';
 import type { DiscoveredSession, ProviderAdapter } from './providers/types.js';
 import {
   copyCompression,

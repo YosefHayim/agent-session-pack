@@ -3,7 +3,7 @@ import {
   type EnsureRestoredReport,
   ensureSessionRestored,
   isSessionUsable,
-} from '../restore/session.js';
+} from '../restore/find-and-restore.js';
 import { isRestoreOnLaunchEnabled, pickVaultPath, readSetupSettings } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';

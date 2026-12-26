@@ -10,13 +10,13 @@ import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
 import { writeJsonReport } from '../shared/json-output.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
-import type { SelectorMode } from './selector.js';
 import {
   type EnsureRestoredReport,
   ensureSessionRestored,
   isSessionUsable,
   type RestoreCommandName,
-} from './session.js';
+} from './find-and-restore.js';
+import type { SelectorMode } from './selector.js';
 
 interface SharedFlags {
   readonly json: boolean | undefined;

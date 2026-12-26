@@ -1,6 +1,6 @@
 import { type FSWatcher, watch } from 'node:fs';
 import type { ProviderId } from '../providers/types.js';
-import { ensureSessionRestored } from '../restore/session.js';
+import { ensureSessionRestored } from '../restore/find-and-restore.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
 import { listVaultSessionManifests, type SessionManifest } from '../vault/manifest.js';
 import { findArchivedStubCondition } from '../vault/stub.js';

@@ -1,5 +1,5 @@
 import { checkColdAge } from '../pack/duration.js';
-import { packProviderSessions } from '../pack/sessions.js';
+import { packProviderSessions } from '../pack/pack-all-providers.js';
 import { allProviders } from '../providers/all.js';
 import type { ProviderAdapter, ProviderId } from '../providers/types.js';
 import type { SetupSettings } from '../setup/settings.js';

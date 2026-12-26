@@ -10,8 +10,8 @@ import { isPathPresent, pickErrorMessage } from '../shared/file-system.js';
 import type { CompressionAdapter } from '../vault/compression.js';
 import { withVaultLock } from '../vault/lock.js';
 import { findArchivedStubCondition } from '../vault/stub.js';
+import { packSession, type SessionPacking } from './pack-one-session.js';
 import { createPackThresholdPreviews, type PackThresholdPreview } from './plan.js';
-import { packSession, type SessionPacking } from './session.js';
 
 interface SkippedPackSession {
   readonly sessionId: string;

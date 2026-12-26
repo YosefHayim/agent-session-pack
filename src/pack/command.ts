@@ -7,10 +7,10 @@ import { requireHome } from '../shared/home-folder.js';
 import { writeJsonReport } from '../shared/json-output.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
 import { checkColdAge, DEFAULT_COLD_AFTER } from './duration.js';
+import { packProviderSessions } from './pack-all-providers.js';
 import { createPackPlan } from './plan.js';
 import { createHumanPackPlan } from './plan-report.js';
 import { createHumanPackReport } from './report.js';
-import { packProviderSessions } from './sessions.js';
 
 interface PackFlags {
   readonly allProviders: boolean | undefined;

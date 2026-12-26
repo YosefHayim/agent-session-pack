@@ -5,8 +5,8 @@ import {
   describeOptionalPercent,
 } from '../shared/byte-text.js';
 import { describeStatus, describeTouched } from '../shared/report-text.js';
+import type { PackSessionsReport } from './pack-all-providers.js';
 import { createThresholdPreviewBlock } from './plan-report.js';
-import type { PackSessionsReport } from './sessions.js';
 
 interface PackCounts {
   readonly foundSessions: number;

@@ -2,7 +2,7 @@ import { allProviders } from '../providers/all.js';
 import type { ProviderId } from '../providers/types.js';
 import type { CompressionAdapter } from '../vault/compression.js';
 import { listVaultSessionManifests, type SessionManifest } from '../vault/manifest.js';
-import { type ManifestRestore, restoreManifest } from './manifest.js';
+import { type ManifestRestore, restoreManifest } from './restore-from-manifest.js';
 import { findPackedSession, type SelectorMode } from './selector.js';
 
 export type RestoreCommandName = 'ensure-restored' | 'open' | 'restore';

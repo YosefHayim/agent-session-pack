@@ -88,7 +88,7 @@ const COMMAND_HELP: Readonly<Record<CommandName, CommandHelp>> = {
   },
   init: {
     description: 'Show the vault policy. In a terminal, ask questions and save it.',
-    flags: ['--apply              Write config after review.', JSON_FLAG_LINE],
+    flags: ['--apply              Save the default config without questions.', JSON_FLAG_LINE],
   },
   maintain: {
     description:

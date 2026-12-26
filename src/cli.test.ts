@@ -633,6 +633,20 @@ describe('a mistyped agent name', () => {
     expect(printedOnStderr.join('')).toBe('Unknown provider: codx\n');
     expect(printedOnStdout.join('')).toBe('');
   });
+
+  it('says that preflight needs an agent name when none is given', async function asksForAgentName() {
+    const cliRead = readCliInvocation(['preflight', '--json']);
+
+    if (cliRead.status != 'ok') {
+      throw new Error('Could not read the command line: preflight --json');
+    }
+
+    const commandExit = await runNamedCommand(cliRead.invocation);
+
+    expect(commandExit.exitCode).toBe(2);
+    expect(printedOnStderr.join('')).toContain('Missing provider.');
+    expect(printedOnStdout.join('')).toBe('');
+  });
 });
 
 describe('doctor command', () => {

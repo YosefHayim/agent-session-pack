@@ -71,7 +71,7 @@ Run `npx --yes agent-session-pack` with no arguments in a terminal for the guide
 
 `preflight`, `watch`, and `ensure-restored` are called by the lifecycle wrappers. Add `--json` for one JSON object. Add `--yes` with `--apply` to skip the prompt. Agent ids are `codex`, `claude`, `kiro`, `grok`, `kimi`, `opencode`, `gemini`, `cursor`, and `devin`.
 
-`npx --yes` only approves npm's temporary package download. This tool asks again through `--apply`.
+`npx --yes` only approves npm's temporary package download. `pack`, `unpack`, and `maintain` change nothing without `--apply`. `restore`, `open`, `ensure-restored`, `preflight`, `watch`, and `lifecycle enable` or `disable` change files right away, without `--apply`.
 
 ### Choosing `--older-than`
 
@@ -94,7 +94,7 @@ npx --yes agent-session-pack open --provider grok SESSION_ID --json
 npx --yes agent-session-pack maintain --apply --yes --json
 ```
 
-The wrappers (`codex`, `claude`, `grok`, and the other archive-mode agents) run `preflight` on the session ids in the command line, then `watch` while the agent runs. Packed sessions leave tiny stubs so they stay listable. When the agent opens a stub, `watch` restores the full session. `maintain` re-packs sessions older than `coldAfter` (default `7d`). There is no daemon. `lifecycle disable` removes the wrappers.
+The wrappers (`codex`, `claude`, `grok`, and the other archive-mode agents) run `preflight` on the session ids in the command line, then `watch` while the agent runs. Packed sessions leave tiny stubs so they stay listable. When the agent opens a stub, `watch` restores the full session. When the agent exits, `watch` also packs cold sessions and removes their originals, without `--apply`. `maintain` re-packs sessions older than `coldAfter` (default `7d`). There is no daemon. `lifecycle disable` removes the wrappers.
 
 ## How it works
 

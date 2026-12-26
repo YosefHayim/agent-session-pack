@@ -61,6 +61,24 @@ const RECOMMENDED_FLOW = [
   },
 ];
 
+const COMMANDS_THAT_CHANGE_FILES_WITHOUT_APPLY = [
+  { command: 'restore', change: 'puts a packed session back.' },
+  { command: 'open', change: 'puts a packed session back, even when lifecycle is off.' },
+  { command: 'ensure-restored', change: 'puts a packed session back when lifecycle is on.' },
+  {
+    command: 'preflight',
+    change: 'puts back the packed sessions named after -- when lifecycle is on.',
+  },
+  {
+    command: 'watch',
+    change:
+      'puts a packed session back when an agent opens it. With lifecycle on, it also packs cold sessions and removes the originals when the program it started exits.',
+  },
+  { command: 'lifecycle enable', change: 'saves settings and installs the agent wrappers.' },
+  { command: 'lifecycle disable', change: 'saves settings and removes the agent wrappers.' },
+  { command: 'init', change: 'asks questions and saves settings, in a terminal without --json.' },
+];
+
 const providerIds = allProviders.map(function getProviderId(provider) {
   return provider.id;
 });
@@ -71,7 +89,8 @@ export const agentGuide = {
   summary: 'Agent-safe command map for local AI coding-agent session cold storage.',
   safety: {
     bareCommand: 'human-tty-only',
-    defaultMutation: 'none',
+    defaultMutation: 'restore-and-lifecycle-commands',
+    changesFilesWithoutApply: COMMANDS_THAT_CHANGE_FILES_WITHOUT_APPLY,
     machineOutput: '--json',
     applyConfirmation: '--apply --yes',
   },
@@ -82,6 +101,7 @@ export const agentGuide = {
     'Prefer explicit subcommands with --json.',
     'Bare agent-session-pack is for human TTY setup.',
     'Use --dry-run before any --apply command.',
+    'The commands in safety.changesFilesWithoutApply have no preview.',
     'Use --max --dry-run to preview every archive-mode session without touching files.',
     'Use --older-than 1d to skip recent sessions from roughly the last 24 hours.',
     'lifecycle enable installs provider wrappers + PATH hint; open/preflight auto-restore packed sessions.',
@@ -110,14 +130,21 @@ export function createHumanAgentGuide(): string {
     flowLines.push(`${index + 1}. ${step.purpose}`, `   ${step.command}`);
   }
 
+  const changeLines = COMMANDS_THAT_CHANGE_FILES_WITHOUT_APPLY.map(function toChangeLine(warning) {
+    return `- ${warning.command}: ${warning.change}`;
+  });
+
   return [
     'Agent-first quickstart',
     '',
     'Rules',
     '- Prefer explicit subcommands with --json.',
     '- Bare agent-session-pack is for human TTY setup.',
-    '- Nothing mutates provider sessions until --apply is present.',
+    '- pack, unpack and maintain change nothing until --apply is present.',
     '- Use --dry-run before --apply, then use --yes only for non-interactive execution.',
+    '',
+    'These change files right away, without --apply',
+    ...changeLines,
     '',
     'Safe flow',
     ...flowLines,

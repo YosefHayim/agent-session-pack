@@ -26,10 +26,15 @@ export async function runPreflightCommand(flags: PreflightFlags): Promise<Comman
     return { exitCode: EXIT_CODES.failed };
   }
 
-  const provider = readProviderId(flags.provider ?? '');
+  if (flags.provider == null) {
+    process.stderr.write('Missing provider. Use agent-session-pack preflight --provider <id>.\n');
+    return { exitCode: EXIT_CODES.wrongUsage };
+  }
+
+  const provider = readProviderId(flags.provider);
 
   if (provider == null) {
-    process.stderr.write(`Unknown or missing provider: ${flags.provider ?? ''}\n`);
+    process.stderr.write(`Unknown provider: ${flags.provider}\n`);
     return { exitCode: EXIT_CODES.wrongUsage };
   }
 

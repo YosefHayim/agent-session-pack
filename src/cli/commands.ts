@@ -4,6 +4,7 @@ import { runPreflightCommand } from '../lifecycle/preflight-command.js';
 import { runWatchCommand } from '../lifecycle/watch-command.js';
 import { runPackCommand } from '../pack/command.js';
 import { askApplyConfirmation } from '../prompts/apply-confirmation.js';
+import { selectProviders } from '../providers/all.js';
 import {
   runEnsureRestoredCommand,
   runOpenCommand,
@@ -14,7 +15,7 @@ import { runSavingsCommand } from '../savings/command.js';
 import { runListCommand } from '../scan/list-command.js';
 import { runScanCommand } from '../scan/scan-command.js';
 import { runInitCommand } from '../setup/init-command.js';
-import type { CommandExit } from '../shared/exit-codes.js';
+import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { runDoctorCommand } from './doctor.js';
 import { runGuideCommand } from './guide.js';
 import type { CliInvocation } from './invocation.js';
@@ -22,6 +23,12 @@ import type { CliInvocation } from './invocation.js';
 export async function runNamedCommand(invocation: CliInvocation): Promise<CommandExit> {
   const { json, provider } = invocation;
   const [firstPositional] = invocation.positionals;
+  const { isProviderUnknown } = selectProviders(provider);
+
+  // Checked here so a mistyped name never reaches an apply question.
+  if (isProviderUnknown) {
+    return { exitCode: EXIT_CODES.wrongUsage };
+  }
 
   switch (invocation.commandName) {
     case 'scan':

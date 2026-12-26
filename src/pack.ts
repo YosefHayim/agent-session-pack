@@ -4,7 +4,6 @@ import {
   type CommandExit,
   type CompressionAdapter,
   calculateSavedPercent,
-  createDefaultVaultPath,
   createSessionManifestPath,
   createSessionVerificationPath,
   createZstdCompression,
@@ -47,6 +46,7 @@ import {
   type ProviderInventoryReport,
   scanStores,
 } from './scan.js';
+import { findVaultPath } from './setup.js';
 
 const MILLISECONDS_PER_HOUR = 60 * 60 * 1000;
 const MILLISECONDS_PER_DAY = 24 * MILLISECONDS_PER_HOUR;
@@ -1194,7 +1194,7 @@ export async function runPackCommand(flags: PackFlags): Promise<CommandExit> {
   if (canUseArchiveWorkflow(flags)) {
     const report = await packProviderSessions({
       home,
-      vaultPath: flags.vaultPath ?? createDefaultVaultPath(home),
+      vaultPath: flags.vaultPath ?? (await findVaultPath(home)),
       providers,
       olderThan,
       olderThanMs,
@@ -1330,8 +1330,9 @@ export async function runPackFlow(
     providers,
   });
 
+  const vaultPath = await findVaultPath(home);
   const shouldApply = await request.prompts.confirm({
-    message: createPackApplyQuestion(inventory, home),
+    message: createPackApplyQuestion(inventory, vaultPath),
     initialValue: false,
   });
 
@@ -1361,7 +1362,7 @@ export async function runPackFlow(
   return applyExit;
 }
 
-function createPackApplyQuestion(inventory: ProviderInventoryReport, home: string): string {
+function createPackApplyQuestion(inventory: ProviderInventoryReport, vaultPath: string): string {
   function addColdSessions(totalSessions: number, inventorySummary: InventoryRow): number {
     return totalSessions + inventorySummary.coldSessions;
   }
@@ -1386,7 +1387,7 @@ function createPackApplyQuestion(inventory: ProviderInventoryReport, home: strin
     'Apply pack now?',
     '',
     `This will archive ${candidateSessions} cold sessions from ${providerNames || 'no providers'} into:`,
-    createDefaultVaultPath(home),
+    vaultPath,
     '',
     `Candidate size: ${describeBytes(candidateBytes)}`,
     'Original files are removed only after archive write, restore verification, and manifest write.',

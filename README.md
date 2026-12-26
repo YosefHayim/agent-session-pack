@@ -58,7 +58,9 @@ Run `npx --yes agent-session-pack` with no arguments in a terminal for the guide
 | `savings`            | Same copy-only before/after proof                        | No                  |
 | `scan`               | Lists session stores, sizes, and cold candidates         | No                  |
 | `doctor`             | Checks that `zstd` and `sqlite3` are installed           | No                  |
-| `init`               | Shows the vault policy. In a terminal, writes the config | Config only         |
+| `list`               | Lists sessions in the vault, still packed or restored    | No                  |
+| `init`               | Shows the vault policy. In a terminal, asks and saves it | Config only         |
+| `init --apply`       | Saves the default config without questions               | Config only         |
 | `pack --dry-run`     | Previews cold sessions to pack                           | No                  |
 | `pack --apply`       | Archives, verifies, then removes originals               | Yes                 |
 | `unpack --apply`     | Restores archived sessions to their original paths       | Yes                 |

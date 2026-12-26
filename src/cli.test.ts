@@ -17,6 +17,7 @@ import {
   runGuideCommand,
   runNamedCommand,
 } from './cli.js';
+import { runPackFlow } from './pack.js';
 import type { PromptAdapter, PromptOption } from './prompts.js';
 import type { ProviderAdapter } from './providers.js';
 import { runFirstSetup } from './setup.js';
@@ -394,6 +395,26 @@ describe('interactive CLI flow', () => {
     await expect(
       readFile(join(home, '.agent-session-pack', 'config.json'), 'utf8'),
     ).resolves.toContain(`"vaultPath": "${vaultPath}"`);
+  });
+
+  it('names the vault folder saved in setup before it packs', async () => {
+    const home = await createWorkspace();
+    const root = join(home, '.codex', 'sessions');
+    const vaultPath = join(home, 'session-vault');
+    const providers = [createProvider(root)];
+    await mkdir(root, { recursive: true });
+    await runFirstSetup({
+      home,
+      prompts: createPromptAdapter([['codex'], '7d', 'custom', vaultPath, true]),
+      providers,
+    });
+    const prompts = createPromptAdapter([true, false]);
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+
+    await runPackFlow({ home, prompts, providers });
+
+    vi.restoreAllMocks();
+    expect(prompts.confirms[1]).toMatchObject({ message: expect.stringContaining(vaultPath) });
   });
 });
 

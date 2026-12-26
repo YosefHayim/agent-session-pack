@@ -2,12 +2,15 @@ import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { copyCompression, type SessionManifest, writeSessionManifest } from './archive.js';
+import { runPackCommand } from './pack.js';
 import { codexProvider, type DiscoveredSession, type ProviderAdapter } from './providers.js';
 import {
   createHumanEvidenceReport,
   createHumanScan,
   discoverStoreSessions,
   inspectProviderInventory,
+  runListCommand,
   runLocalEvidence,
   runSavingsCommand,
   runScanCommand,
@@ -347,6 +350,150 @@ describe('scan command', () => {
     await runScanCommand({ provider: 'codex', json: undefined });
 
     expect(stdoutWrites.join('')).toContain('No sessions found.');
+  });
+});
+
+async function savePackedSession(
+  vaultPath: string,
+  session: Pick<SessionManifest, 'provider' | 'sessionId' | 'title'> & {
+    readonly originalPath?: string;
+  },
+): Promise<void> {
+  const { provider, sessionId, title } = session;
+
+  await writeSessionManifest(join(vaultPath, 'manifests', provider, `${sessionId}.json`), {
+    provider,
+    sessionId,
+    title,
+    slug: sessionId,
+    originalPath: session.originalPath ?? `/sessions/${sessionId}.jsonl`,
+    archivePath: join(vaultPath, 'archives', provider, `${sessionId}.jsonl.zst`),
+    sourceSha256: 'sha',
+    sourceBytes: 2048,
+    archivedAt: '2026-07-01T00:00:00.000Z',
+  });
+}
+
+describe('list command', () => {
+  const stdoutWrites: string[] = [];
+  const stderrWrites: string[] = [];
+
+  beforeEach(() => {
+    stdoutWrites.length = 0;
+    stderrWrites.length = 0;
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      stdoutWrites.push(String(chunk));
+      return true;
+    });
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderrWrites.push(String(chunk));
+      return true;
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('shows every packed session with its agent, date, size, name and path', async () => {
+    const home = await createWorkspaceCommand();
+    const vaultPath = join(home, '.agent-session-pack');
+    await savePackedSession(vaultPath, {
+      provider: 'codex',
+      sessionId: 'late-fee',
+      title: 'Add a late fee',
+    });
+
+    const commandExit = await runListCommand({ home });
+
+    const printout = stdoutWrites.join('');
+    expect(commandExit.exitCode).toBe(0);
+    expect(printout).toContain('codex');
+    expect(printout).toContain('2026-07-01');
+    expect(printout).toContain('2.0 KB');
+    expect(printout).toContain('Add a late fee');
+    expect(printout).toContain('/sessions/late-fee.jsonl');
+  });
+
+  it('marks a session as packed while only its small stub is in place', async () => {
+    const home = await createWorkspaceCommand();
+    const session = await writeCodexSession(home);
+    await utimes(session.path, new Date('2026-06-01'), new Date('2026-06-01'));
+    await runPackCommand({
+      allProviders: true,
+      apply: true,
+      compression: copyCompression,
+      confirmed: true,
+      dryRun: undefined,
+      home,
+      json: true,
+      olderThan: '7d',
+      provider: undefined,
+      yes: true,
+    });
+    stdoutWrites.length = 0;
+
+    await runListCommand({ home, json: true });
+
+    expect(JSON.parse(stdoutWrites.join('')).sessions).toMatchObject([
+      { originalPath: session.path, status: 'packed' },
+    ]);
+  });
+
+  it('marks a session as restored once its full file is back', async () => {
+    const home = await createWorkspaceCommand();
+    const restoredSession = await writeCodexSession(home);
+    const vaultPath = join(home, '.agent-session-pack');
+    await savePackedSession(vaultPath, { provider: 'codex', sessionId: 'gone', title: 'Gone' });
+    await savePackedSession(vaultPath, {
+      provider: 'codex',
+      sessionId: 'back',
+      title: 'Back',
+      originalPath: restoredSession.path,
+    });
+
+    await runListCommand({ home, json: true });
+
+    const printedDocument = JSON.parse(stdoutWrites.join(''));
+    expect(printedDocument.sessions).toHaveLength(2);
+    expect(printedDocument.sessions).toContainEqual(
+      expect.objectContaining({ sessionId: 'gone', status: 'packed' }),
+    );
+    expect(printedDocument.sessions).toContainEqual(
+      expect.objectContaining({ sessionId: 'back', status: 'restored' }),
+    );
+  });
+
+  it('lists only the sessions of the requested agent as JSON', async () => {
+    const home = await createWorkspaceCommand();
+    const vaultPath = join(home, '.agent-session-pack');
+    await savePackedSession(vaultPath, { provider: 'codex', sessionId: 'one', title: 'One' });
+    await savePackedSession(vaultPath, { provider: 'claude', sessionId: 'two', title: 'Two' });
+
+    await runListCommand({ home, json: true, provider: 'claude' });
+
+    expect(JSON.parse(stdoutWrites.join(''))).toMatchObject({
+      command: 'list',
+      vaultPath,
+      sessions: [{ provider: 'claude', sessionId: 'two' }],
+    });
+  });
+
+  it('says so when nothing is packed yet', async () => {
+    const home = await createWorkspaceCommand();
+
+    await runListCommand({ home });
+
+    expect(stdoutWrites.join('')).toContain('No packed sessions');
+  });
+
+  it('exits with code 2 for an unknown agent', async () => {
+    const home = await createWorkspaceCommand();
+
+    const commandExit = await runListCommand({ home, provider: 'not-a-provider' });
+
+    expect(commandExit.exitCode).toBe(2);
+    expect(stderrWrites.join('')).toContain('Unknown provider: not-a-provider');
   });
 });
 

@@ -918,6 +918,28 @@ export async function listVaultSessionManifests(
   return manifests;
 }
 
+export type VaultSessionStatus = 'packed' | 'restored';
+
+// Restoring keeps the archive, so the vault alone can't tell whether a session is still packed.
+export async function findVaultSessionStatus(
+  manifest: SessionManifest,
+): Promise<VaultSessionStatus> {
+  const isOriginalPresent = await isPathPresent(manifest.originalPath);
+
+  if (!isOriginalPresent) {
+    return 'packed';
+  }
+
+  const originKind = manifest.sourceKind ?? 'file';
+  const stubCondition = await findArchivedStubCondition(manifest.originalPath, originKind);
+
+  if (stubCondition == 'not-stub') {
+    return 'restored';
+  }
+
+  return 'packed';
+}
+
 // A manifest decides which file a restore writes, so its paths must point where pack put them.
 function assertManifestPathsSafe(vaultPath: string, manifest: SessionManifest): void {
   const isArchiveInsideVault = isPathInsideOrSame(
@@ -959,7 +981,7 @@ function warnSkippedManifest(manifestPath: string, error: unknown): void {
 
 // A manifest file name or field can hold any character. Escape codes printed as they are could
 // change what the terminal shows, so they are removed first.
-function removeTerminalControlCharacters(message: string): string {
+export function removeTerminalControlCharacters(message: string): string {
   // Matches Unicode control characters: C0 codes, DEL and C1 codes.
   const terminalControlCharacter = /\p{Cc}/gu;
 

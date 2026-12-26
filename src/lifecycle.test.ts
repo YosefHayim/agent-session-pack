@@ -27,6 +27,7 @@ import {
   quoteForBash,
   runLifecycleCommand,
   runPreflightCommand,
+  runWatchCommand,
   saveSessionAccess,
   watchSessionStubs,
 } from './lifecycle.js';
@@ -612,6 +613,53 @@ describe('lifecycle command', () => {
 
     expect(commandExit.exitCode).toBe(2);
     expect(stderrWrites.join('')).toContain('Unknown lifecycle action');
+    await rm(home, { recursive: true, force: true });
+  });
+});
+
+describe('watch command', () => {
+  const stderrWrites: string[] = [];
+
+  beforeEach(() => {
+    stderrWrites.length = 0;
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderrWrites.push(String(chunk));
+      return true;
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('explains that the program could not start and fails', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'asp-watch-missing-'));
+
+    const commandExit = await runWatchCommand({
+      execArgv: ['no-such-program'],
+      home,
+      json: undefined,
+      pollMs: '100',
+      provider: undefined,
+    });
+
+    expect(commandExit.exitCode).toBe(1);
+    expect(stderrWrites.join('')).toContain('Could not start no-such-program');
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('passes on the exit code of the program it runs', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'asp-watch-exit-'));
+
+    const commandExit = await runWatchCommand({
+      execArgv: [process.execPath, '-e', 'process.exit(3)'],
+      home,
+      json: undefined,
+      pollMs: '100',
+      provider: undefined,
+    });
+
+    expect(commandExit.exitCode).toBe(3);
     await rm(home, { recursive: true, force: true });
   });
 });

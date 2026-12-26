@@ -7,83 +7,25 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  type CompressionAdapter,
-  copyCompression,
-  createArchiveProvider,
-  listVaultSessionManifests,
-  writeArchivedStub,
-  writeColdSession,
-  writeSessionManifest,
-} from './archive.js';
-import {
   createAccessLogPath,
-  createWrapperScript,
-  createWrappersBinPath,
-  decideClosePack,
-  extractSessionIdsFromArgv,
-  installLifecycleWrappers,
   isSessionAccessedSince,
-  packColdSessionsOnClose,
-  quoteForBash,
-  runLifecycleCommand,
-  runPreflightCommand,
-  runWatchCommand,
   saveSessionAccess,
-  watchSessionStubs,
-} from './lifecycle.js';
-import type { DiscoveredSession, ProviderAdapter } from './providers.js';
-import { ensureSessionRestored } from './restore.js';
-import { createSettingsPath, type SetupSettings, writeSetupSettings } from './setup.js';
-
-const now = new Date('2026-07-08T12:00:00.000Z');
-const oneDayMs = 24 * 60 * 60 * 1000;
-const coldModifiedAt = new Date('2026-06-01T12:00:00.000Z');
-
-describe('decideClosePack', () => {
-  it('does not pack when pack on exit is off', () => {
-    const decision = decideClosePack({
-      packOnAgentExit: false,
-      modifiedAt: coldModifiedAt,
-      now,
-      coldAfterMs: oneDayMs,
-    });
-
-    expect(decision.shouldPack).toBe(false);
-  });
-
-  it('does not pack when the setting is missing', () => {
-    const decision = decideClosePack({
-      packOnAgentExit: undefined,
-      modifiedAt: coldModifiedAt,
-      now,
-      coldAfterMs: oneDayMs,
-    });
-
-    expect(decision.shouldPack).toBe(false);
-  });
-
-  it('does not pack a warm session', () => {
-    const decision = decideClosePack({
-      packOnAgentExit: true,
-      modifiedAt: now,
-      now,
-      coldAfterMs: oneDayMs,
-    });
-
-    expect(decision.shouldPack).toBe(false);
-  });
-
-  it('packs a cold session when pack on exit is on', () => {
-    const decision = decideClosePack({
-      packOnAgentExit: true,
-      modifiedAt: coldModifiedAt,
-      now,
-      coldAfterMs: oneDayMs,
-    });
-
-    expect(decision.shouldPack).toBe(true);
-  });
-});
+} from './lifecycle/access-log.js';
+import { packColdSessionsOnClose } from './lifecycle/close-pack.js';
+import { runLifecycleCommand } from './lifecycle/lifecycle-command.js';
+import { runPreflightCommand } from './lifecycle/preflight-command.js';
+import { extractSessionIdsFromArgv } from './lifecycle/session-arguments.js';
+import { watchSessionStubs } from './lifecycle/stub-watch.js';
+import { runWatchCommand } from './lifecycle/watch-command.js';
+import { createWrapperScript, quoteForBash } from './lifecycle/wrapper-script.js';
+import { createWrappersBinPath, installLifecycleWrappers } from './lifecycle/wrappers.js';
+import type { DiscoveredSession, ProviderAdapter } from './providers/types.js';
+import { ensureSessionRestored } from './restore/session.js';
+import { createSettingsPath, type SetupSettings, writeSetupSettings } from './setup/settings.js';
+import { copyCompression, createArchiveProvider, writeColdSession } from './testing/sessions.js';
+import type { CompressionAdapter } from './vault/compression.js';
+import { listVaultSessionManifests, writeSessionManifest } from './vault/manifest.js';
+import { writeArchivedStub } from './vault/stub.js';
 
 describe('sessionAccess', () => {
   it('extracts session ids from resume-style argv', () => {
@@ -246,7 +188,10 @@ describe('packColdSessionsOnClose', () => {
     await expect(readFile(session.path, 'utf8')).resolves.toBe(sessionJsonl);
   });
 
-  it('does not pack when old settings omit packOnAgentExit', async () => {
+  it.each([
+    ['is turned off', false],
+    ['is missing from old settings', undefined],
+  ])('does not pack when packOnAgentExit %s', async (_situation, packOnAgentExit) => {
     const home = await createWorkspace();
     const vaultPath = join(home, 'vault');
     const sessionJsonl = '{"type":"user","text":"old settings"}\n';
@@ -257,7 +202,7 @@ describe('packColdSessionsOnClose', () => {
       sessionJsonl,
       modifiedAt: coldModifiedAtPackColdSessionsOnClose,
     });
-    const settings = createSettings(vaultPath, undefined);
+    const settings = createSettings(vaultPath, packOnAgentExit);
 
     await packColdSessionsOnClose({
       home,

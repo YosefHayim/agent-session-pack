@@ -14,30 +14,30 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { copyCompression, writeSessionDirectory } from './testing/sessions.js';
 import {
-  ARCHIVED_STUB_KIND,
-  type CompressionAdapter,
-  copyCompression,
-  createDefaultVaultPath,
-  createZstdCompression,
-  findArchivedStubCondition,
+  removeOriginalSession,
+  returnHeldSession,
+  writeVerifiedArchive,
+} from './vault/archive-writer.js';
+import { type CompressionAdapter, createZstdCompression } from './vault/compression.js';
+import { restoreDirectoryArchive } from './vault/directory-archive.js';
+import { readSha256Directory, readSha256File, readSha256Path } from './vault/hash.js';
+import { withVaultLock } from './vault/lock.js';
+import {
   listSessionManifestPaths,
   listVaultSessionManifests,
-  measureOriginBytes,
   readSessionManifest,
-  readSha256Directory,
-  readSha256File,
-  readSha256Path,
-  removeOriginalSession,
-  restoreDirectoryArchive,
-  returnHeldSession,
   type SessionManifest,
-  withVaultLock,
-  writeArchivedStub,
-  writeSessionDirectory,
   writeSessionManifest,
-  writeVerifiedArchive,
-} from './archive.js';
+} from './vault/manifest.js';
+import { measureOriginBytes } from './vault/origin.js';
+import {
+  archivePathForSession,
+  createDefaultVaultPath,
+  createSessionManifestPath,
+} from './vault/paths.js';
+import { ARCHIVED_STUB_KIND, findArchivedStubCondition, writeArchivedStub } from './vault/stub.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -70,6 +70,35 @@ describe('archiveFileSystem', () => {
     const missingPath = join(workspace, 'missing.jsonl');
 
     await expect(measureOriginBytes(missingPath)).rejects.toThrow(missingPath);
+  });
+});
+
+describe('archive and manifest names', () => {
+  // These names are already on people's disks. If this test fails, their archives no longer match.
+  it.each([
+    ['late-fee', '/sessions/late-fee.jsonl', 'late-fee-9d6e6cf8d34e'],
+    ['Late Fee/2026: v2', '/sessions/late-fee.jsonl', 'late-fee-2026-v2-9d6e6cf8d34e'],
+    ['..', '/sessions/dots.jsonl', 'session-7abebe7fe17a'],
+  ])('keeps the names of session "%s" the same in every version', (id, originalPath, name) => {
+    const session = {
+      id,
+      originalPath,
+      provider: 'codex',
+      title: 'Late fee',
+      slug: 'late-fee',
+      modifiedAt: new Date('2026-07-01T00:00:00.000Z'),
+      sizeBytes: 1,
+    } as const;
+
+    expect(archivePathForSession('/vault', session, 'file')).toBe(
+      `/vault/archives/codex/${name}.jsonl.zst`,
+    );
+    expect(archivePathForSession('/vault', session, 'directory')).toBe(
+      `/vault/archives/codex/${name}.tar.zst`,
+    );
+    expect(createSessionManifestPath('/vault', session)).toBe(
+      `/vault/manifests/codex/${name}.json`,
+    );
   });
 });
 

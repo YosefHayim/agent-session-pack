@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { askApplyConfirmation } from './prompts.js';
+import { askApplyConfirmation } from './prompts/apply-confirmation.js';
 
 describe('apply confirmation contract', () => {
   const originalStdinIsTty = process.stdin.isTTY;

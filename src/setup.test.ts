@@ -2,14 +2,9 @@ import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  createSettingsPath,
-  expandHomePath,
-  readSetupSettings,
-  runInitCommand,
-  validateVaultPath,
-  writeSetupSettings,
-} from './setup.js';
+import { runInitCommand } from './setup/init-command.js';
+import { createSettingsPath, readSetupSettings, writeSetupSettings } from './setup/settings.js';
+import { expandHomePath, validateVaultPath } from './setup/vault-path.js';
 
 function createWorkspace(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'agent-session-pack-setup-'));

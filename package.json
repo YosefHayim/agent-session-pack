@@ -62,7 +62,7 @@
     "dev:guide": "tsx src/cli.ts guide",
     "dev:savings": "tsx src/cli.ts savings",
     "prod": "npm run build && node dist/cli.js",
-    "build": "tsc && node --input-type=module -e \"import { readdir, rm } from 'node:fs/promises'; import { join } from 'node:path'; async function removeEmittedTests(directory) { const dirents = await readdir(directory, { withFileTypes: true }); for (const dirent of dirents) { const filePath = join(directory, dirent.name); if (dirent.isDirectory()) { await removeEmittedTests(filePath); continue; } const isEmittedTest = dirent.name.endsWith('.test.js') || dirent.name.endsWith('.test.js.map'); if (isEmittedTest) await rm(filePath); } } await removeEmittedTests('dist');\"",
+    "build": "tsc -p tsconfig.build.json",
     "test": "vitest run --project unit",
     "test:watch": "vitest watch --project unit",
     "test:e2e": "vitest run --project e2e",

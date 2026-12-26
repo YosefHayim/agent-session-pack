@@ -34,6 +34,12 @@ export async function runUnpackCommand(flags: UnpackFlags): Promise<CommandExit>
     return { exitCode: EXIT_CODES.failed };
   }
 
+  const { providers, isProviderUnknown } = selectProviders(flags.provider, flags.providers);
+
+  if (isProviderUnknown) {
+    return { exitCode: EXIT_CODES.wrongUsage };
+  }
+
   if (flags.apply == true && flags.confirmed != true) {
     process.stderr.write(
       'Cancelled. Re-run with --apply and confirm with y to unpack sessions.\n\n',
@@ -41,7 +47,6 @@ export async function runUnpackCommand(flags: UnpackFlags): Promise<CommandExit>
     return { exitCode: EXIT_CODES.wrongUsage };
   }
 
-  const { providers, isProviderUnknown } = selectProviders(flags.provider, flags.providers);
   const vaultPath = flags.vaultPath ?? (await findVaultPath(home));
 
   await warnAboutSessionsInDefaultVault(home, vaultPath);
@@ -58,10 +63,6 @@ export async function runUnpackCommand(flags: UnpackFlags): Promise<CommandExit>
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   } else {
     process.stdout.write(`${createHumanUnpackReport(report)}\n`);
-  }
-
-  if (isProviderUnknown) {
-    return { exitCode: EXIT_CODES.wrongUsage };
   }
 
   return { exitCode: EXIT_CODES.success };

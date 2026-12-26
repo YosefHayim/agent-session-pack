@@ -921,6 +921,25 @@ describe('unpackCommand', () => {
     expect(writes.join('')).toContain('Cancelled. Re-run with --apply and confirm with y');
   });
 
+  it('unpack stops at an unknown agent without printing a report', async () => {
+    const home = await createWorkspaceUnpackCommand();
+
+    const commandExit = await runUnpackCommand({
+      allProviders: undefined,
+      apply: undefined,
+      compression: copyCompression,
+      confirmed: undefined,
+      home,
+      json: true,
+      provider: 'codx',
+      vaultPath: join(home, '.agent-session-pack-test'),
+      yes: undefined,
+    });
+
+    expect(commandExit.exitCode).toBe(2);
+    expect(writes.join('')).toBe('Unknown provider: codx\n');
+  });
+
   it('unpack writes JSON report for empty vault dry-run', async () => {
     const home = await createWorkspaceUnpackCommand();
     process.env.HOME = home;

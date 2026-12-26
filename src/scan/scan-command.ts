@@ -2,6 +2,7 @@ import { listDefaultSessionStores, selectProviders } from '../providers/all.js';
 import type { ProviderAdapter } from '../providers/types.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { createHumanScan } from './report.js';
 import { scanStores } from './stores.js';
 
@@ -30,7 +31,7 @@ export async function runScanCommand(flags: {
   const report = await scanStores({ providers, stores });
 
   if (flags.json == true) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    writeJsonReport(report);
     return { exitCode };
   }
 

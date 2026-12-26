@@ -5,6 +5,7 @@ import { selectProviders } from '../providers/all.js';
 import type { ProviderAdapter } from '../providers/types.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { type LocalEvidenceReport, runLocalEvidence } from './evidence.js';
 import { createHumanEvidenceReport } from './report.js';
 
@@ -32,7 +33,7 @@ export async function runSavingsCommand(flags: {
   const report = await runEvidenceInTemporaryFolder(home, providers);
 
   if (flags.json == true) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    writeJsonReport(report);
     return { exitCode };
   }
 

@@ -8,6 +8,7 @@ import type { ProviderAdapter } from '../providers/types.js';
 import { createSettingsPath, findVaultPath } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
 import { findVaultSessionStatus, listVaultSessionManifests } from '../vault/manifest.js';
 import { createDefaultVaultPath } from '../vault/paths.js';
@@ -55,7 +56,7 @@ export async function runUnpackCommand(flags: UnpackFlags): Promise<CommandExit>
   });
 
   if (flags.json == true) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    writeJsonReport(report);
   } else {
     process.stdout.write(`${createHumanUnpackReport(report)}\n`);
   }

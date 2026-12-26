@@ -3,6 +3,7 @@ import { type EnsureRestoredReport, ensureSessionRestored } from '../restore/ses
 import { isRestoreOnLaunchEnabled, readSetupSettings } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
 import { createDefaultVaultPath } from '../vault/paths.js';
 import { saveSessionAccess } from './access-log.js';
@@ -144,7 +145,7 @@ interface PreflightReport {
 
 function writePreflightReport(report: PreflightReport, isJsonRequested: boolean): void {
   if (isJsonRequested) {
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    writeJsonReport(report);
     return;
   }
 

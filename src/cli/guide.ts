@@ -1,5 +1,6 @@
 import { allProviders } from '../providers/all.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
+import { writeJsonReport } from '../shared/json-output.js';
 
 const ONE_OFF_COMMAND = 'npx --yes agent-session-pack';
 
@@ -64,7 +65,7 @@ const providerIds = allProviders.map(function getProviderId(provider) {
   return provider.id;
 });
 
-const agentGuide = {
+export const agentGuide = {
   name: 'agent-session-pack',
   mode: 'agent-guide',
   summary: 'Agent-safe command map for local AI coding-agent session cold storage.',
@@ -94,16 +95,12 @@ interface GuideFlags {
 
 export async function runGuideCommand(flags: GuideFlags): Promise<CommandExit> {
   if (flags.json == true) {
-    process.stdout.write(createStructuredAgentGuide());
+    writeJsonReport(agentGuide);
   } else {
     process.stdout.write(`${createHumanAgentGuide()}\n`);
   }
 
   return { exitCode: EXIT_CODES.success };
-}
-
-export function createStructuredAgentGuide(): string {
-  return `${JSON.stringify(agentGuide, null, 2)}\n`;
 }
 
 export function createHumanAgentGuide(): string {

@@ -5,6 +5,7 @@ import { allProviders } from '../providers/all.js';
 import { isRestoreOnLaunchEnabled, readSetupSettings } from '../setup/settings.js';
 import { type CommandExit, EXIT_CODES } from '../shared/exit-codes.js';
 import { requireHome } from '../shared/home-folder.js';
+import { writeJsonReport } from '../shared/json-output.js';
 import { type CompressionAdapter, createZstdCompression } from '../vault/compression.js';
 import { createDefaultVaultPath } from '../vault/paths.js';
 
@@ -70,14 +71,12 @@ export async function runMaintainCommand(flags: MaintainFlags): Promise<CommandE
   });
 
   if (flags.json == true) {
-    const maintainReport = {
+    writeJsonReport({
       command: 'maintain',
       lifecycleEnabled: true,
       olderThan,
       pack: packReport,
-    };
-
-    process.stdout.write(`${JSON.stringify(maintainReport, null, 2)}\n`);
+    });
     return { exitCode: EXIT_CODES.success };
   }
 

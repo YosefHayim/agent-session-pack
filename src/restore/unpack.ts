@@ -1,5 +1,5 @@
+import { stat } from 'node:fs/promises';
 import type { ProviderAdapter, ProviderId } from '../providers/types.js';
-import { readStatPath } from '../shared/file-system.js';
 import type { CompressionAdapter } from '../vault/compression.js';
 import { listVaultSessionManifests, type SessionManifest } from '../vault/manifest.js';
 import { restoreManifest } from './manifest.js';
@@ -170,7 +170,7 @@ async function sumArchiveBytes(manifests: ReadonlyArray<SessionManifest>): Promi
 
   for (const manifest of manifests) {
     if (manifest.archiveBytes == null) {
-      const archiveStats = await readStatPath(manifest.archivePath);
+      const archiveStats = await stat(manifest.archivePath);
       archiveBytes += archiveStats.size;
     } else {
       archiveBytes += manifest.archiveBytes;

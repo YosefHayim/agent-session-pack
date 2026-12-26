@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runNamedCommand } from './cli/commands.js';
 import { runDoctorCommand } from './cli/doctor.js';
-import { createHumanAgentGuide, createStructuredAgentGuide, runGuideCommand } from './cli/guide.js';
+import { agentGuide, createHumanAgentGuide, runGuideCommand } from './cli/guide.js';
 import { createCommandUsage } from './cli/help.js';
 import { readCliInvocation, rewriteCommandFlagAliases } from './cli/invocation.js';
 import { canRunInteractiveCli, createMainMenuChoices, runInteractiveCli } from './cli/main-menu.js';
@@ -687,7 +687,7 @@ describe('agent guide output', () => {
   });
 
   it('formats a stable JSON guide for agents', () => {
-    const guide = JSON.parse(createStructuredAgentGuide());
+    const guide = JSON.parse(JSON.stringify(agentGuide));
 
     expect(guide).toMatchObject({
       name: 'agent-session-pack',

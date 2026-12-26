@@ -78,7 +78,7 @@ async function readStatIfPresent(path: string): Promise<Stats | null> {
       return null;
     }
 
-    throw new Error(String(error), { cause: error });
+    throw error;
   }
 }
 
